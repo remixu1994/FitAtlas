@@ -2,8 +2,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
 from fitatlas.api import router
 from fitatlas.config import get_settings
@@ -26,7 +26,6 @@ async def lifespan(app: FastAPI):
     app.state.retrieval = RetrievalService(settings, embeddings)
     app.state.ingestion_worker = worker
     app.state.session_factory = SessionLocal
-    app.state.templates = Jinja2Templates(directory=PACKAGE_DIR / "templates")
     await worker.start()
     yield
     await worker.stop()
@@ -39,5 +38,14 @@ app = FastAPI(
     description="可追溯的健身领域 RAG 知识库",
     lifespan=lifespan,
 )
-app.mount("/static", StaticFiles(directory=PACKAGE_DIR / "static"), name="static")
 app.include_router(router)
+
+frontend_dist = PACKAGE_DIR / "frontend_dist"
+if (frontend_dist / "index.html").exists():
+    app.mount("/", StaticFiles(directory=frontend_dist, html=True), name="frontend")
+else:
+    @app.get("/", include_in_schema=False)
+    async def frontend_not_built() -> JSONResponse:
+        return JSONResponse({
+            "message": "FitAtlas API is running. Start Vite on port 5173 or build the frontend."
+        })

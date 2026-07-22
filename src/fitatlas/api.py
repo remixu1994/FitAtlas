@@ -7,7 +7,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import HTMLResponse
 from sse_starlette.sse import EventSourceResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +67,21 @@ async def list_documents(session: AsyncSession = Depends(get_session)) -> list[D
         published_at=item.source.published_at, language=item.language, filename=item.filename,
         status=item.status.value, tags=item.tags, created_at=item.created_at,
     ) for item in documents]
+
+
+@router.get("/api/v1/stats")
+async def knowledge_stats(session: AsyncSession = Depends(get_session)) -> dict[str, int]:
+    return {
+        "documents": await session.scalar(select(func.count()).select_from(Document)) or 0,
+        "published": await session.scalar(
+            select(func.count()).select_from(Document).where(
+                Document.status == DocumentStatus.published
+            )
+        ) or 0,
+        "chunks": await session.scalar(
+            select(func.count()).select_from(Document).join(Document.chunks)
+        ) or 0,
+    }
 
 
 @router.post("/api/v1/documents", response_model=DocumentCreated, status_code=status.HTTP_202_ACCEPTED)
@@ -239,15 +253,3 @@ async def chat(
         yield {"event": "done", "data": "{}"}
 
     return EventSourceResponse(events())
-
-
-@router.get("/", response_class=HTMLResponse)
-async def workspace(request: Request, session: AsyncSession = Depends(get_session)) -> HTMLResponse:
-    counts = {
-        "documents": await session.scalar(select(func.count()).select_from(Document)),
-        "published": await session.scalar(select(func.count()).select_from(Document).where(Document.status == DocumentStatus.published)),
-        "chunks": await session.scalar(select(func.count()).select_from(Document).join(Document.chunks)),
-    }
-    return request.app.state.templates.TemplateResponse(
-        request=request, name="index.html", context={"counts": counts}
-    )

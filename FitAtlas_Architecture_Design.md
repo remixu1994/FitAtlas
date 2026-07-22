@@ -37,7 +37,7 @@ FitAtlas 是一个面向健身领域的、来源可追溯的 RAG 知识库。第
 
 ```mermaid
 flowchart LR
-    U["知识维护者"] -->|"上传与检查"| WEB["FitAtlas Web 工作台"]
+    U["知识维护者"] -->|"上传与检查"| WEB["React + TypeScript 工作台"]
     Q["知识使用者"] -->|"检索与提问"| WEB
     WEB --> API["FastAPI 应用"]
     API --> DB[("PostgreSQL + pgvector")]
@@ -50,7 +50,8 @@ flowchart LR
 
 | 组件 | 职责 | 第一版技术 |
 |---|---|---|
-| Web/API | 管理界面、REST、SSE、任务调度 | FastAPI + Jinja2 + 原生 JS |
+| Web | 问答、检索调试、素材导入和知识库管理 | React 19 + TypeScript 7 + Vite 8 |
+| API | REST、SSE、统计与任务调度 | FastAPI |
 | Ingestion worker | 恢复并串行执行数据库中的入库任务 | 应用内异步任务 |
 | Embedding | 文档与查询的 1024 维向量 | `BAAI/bge-m3`，CPU 默认 |
 | Storage | 元数据、任务、全文索引、向量 | PostgreSQL 17 + pgvector 0.8 |

@@ -4,8 +4,16 @@
 
 ```text
 FitAtlas/
+├── frontend/
+│   ├── src/
+│   │   ├── App.tsx            # 工作台页面与交互状态
+│   │   ├── api.ts             # 类型化 REST/SSE 客户端
+│   │   ├── types.ts           # 前端 API 类型
+│   │   └── styles.css         # 响应式视觉系统
+│   ├── package.json
+│   └── vite.config.ts         # 开发代理与生产构建
 ├── src/fitatlas/
-│   ├── api.py                 # REST、SSE 与页面路由
+│   ├── api.py                 # REST、SSE 与统计接口
 │   ├── config.py              # FITATLAS_* 环境配置
 │   ├── database.py            # Async SQLAlchemy 会话
 │   ├── models.py              # PostgreSQL ORM 模型
@@ -16,13 +24,26 @@ FitAtlas/
 │   │   ├── providers.py       # Embedding/LLM/Reranker 边界
 │   │   ├── ingestion.py       # 可恢复入库 worker
 │   │   └── retrieval.py       # 向量、关键词与 RRF
-│   ├── templates/index.html
-│   └── static/
+│   └── frontend_dist/         # 构建产物挂载点，不提交产物
 ├── migrations/               # Alembic schema
 ├── tests/                    # 单元与 PostgreSQL 集成测试
 ├── eval/golden_questions.json
 ├── compose.yaml
 └── Dockerfile
+```
+
+### 前端边界
+
+React 工作台包含问答、检索调试、素材导入和知识库四个视图。`api.ts` 是唯一的网络访问入口，负责错误标准化、JSON 请求和增量 SSE 解析；UI 组件不直接拼接 API 响应。聊天引用保留 chunk、原链接、作者、页码和标题路径，检索页同时展示 vector、keyword 与 RRF 指标。
+
+本地开发由 Vite 代理 API，生产环境通过多阶段 Docker 构建把 `frontend/dist` 复制到 `src/fitatlas/frontend_dist`。FastAPI 先注册 `/api`、`/health` 和 `/docs`，再把根路径挂载为静态工作台，因此前后端共享来源且无需额外配置 CORS。
+
+前端验证命令：
+
+```powershell
+cd frontend
+npm run typecheck
+npm run build
 ```
 
 ## 2. 配置
@@ -163,6 +184,14 @@ GET /api/v1/ingestion-jobs/{job_id}
 ```
 
 返回状态、阶段、尝试次数、错误和时间戳。
+
+### 工作台统计
+
+```http
+GET /api/v1/stats
+```
+
+返回文档总数、已发布文档数和知识片段数，供 React 工作台侧栏展示。
 
 ### 检索
 

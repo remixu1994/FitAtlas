@@ -1,6 +1,6 @@
 # FitAtlas
 
-FitAtlas 是一个可追溯的健身领域 RAG 知识库。它把 Markdown、TXT 和文本型 PDF 转换为可检索的知识片段，使用 BGE-M3、PostgreSQL 全文检索与 pgvector 提供中文友好的混合检索，并通过 OpenAI-compatible LLM 输出带来源引用的回答。
+FitAtlas 是一个可追溯的健身领域 RAG 知识库。它把 Markdown、TXT 和文本型 PDF 转换为可检索的知识片段，使用 BGE-M3、PostgreSQL 全文检索与 pgvector 提供中文友好的混合检索，并通过 OpenAI-compatible LLM 输出带来源引用的回答。工作台使用 React、TypeScript 与 Vite 构建。
 
 ## 能做什么
 
@@ -70,7 +70,13 @@ curl -X POST http://localhost:8000/api/v1/search \
 uv sync --extra dev
 uv run pytest
 uv run ruff check .
+cd frontend
+npm install
+npm run typecheck
+npm run build
 ```
+
+本地联调时分别运行 `uv run uvicorn fitatlas.main:app --reload` 和 `npm run dev`，浏览器访问 <http://localhost:5173>。生产镜像会在构建阶段生成前端静态文件，并由 FastAPI 在 8000 端口统一提供。
 
 导入覆盖评测主题的资料后：
 

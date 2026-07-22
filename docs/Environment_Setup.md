@@ -9,23 +9,26 @@
 ### Windows 开发机
 
 1. 安装 [Python 3.12](https://www.python.org/downloads/)；安装器中勾选 `Add Python to PATH`。
-2. 安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)：
+2. 安装 Node.js 24 LTS（包含 npm），用于 React 前端开发和生产构建。
+3. 安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)：
 
    ```powershell
    powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
    ```
 
-3. 安装 Docker Desktop，启用 WSL 2 backend，并确认 Docker Compose 可用。
-4. 验证：
+4. 安装 Docker Desktop，启用 WSL 2 backend，并确认 Docker Compose 可用。
+5. 验证：
 
    ```powershell
    python --version
+   node --version
+   npm --version
    uv --version
    docker version
    docker compose version
    ```
 
-Python 必须是 3.12.x。BGE-M3 首次加载需要下载数 GB 模型文件，请保证磁盘空间和网络可用。
+Python 必须是 3.12.x。Node.js 只参与前端开发和镜像构建，Unraid 运行容器时不需要单独安装。BGE-M3 首次加载需要下载数 GB 模型文件，请保证磁盘空间和网络可用。
 
 ### Unraid
 
@@ -80,6 +83,10 @@ uv sync --extra dev
 Copy-Item .env.example .env
 uv run pytest
 uv run ruff check .
+Set-Location frontend
+npm install
+npm run typecheck
+Set-Location ..
 ```
 
 数据库仍可由 Compose 提供。由于 `db` 主机名只在 Compose 网络内有效，将本机 `.env` 中连接串改为：
@@ -90,12 +97,21 @@ FITATLAS_DATABASE_URL=postgresql+asyncpg://fitatlas:密码@localhost:5432/fitatl
 
 默认 Compose 不向宿主机开放数据库端口。若确实需要容器外调试，可在本机专用 override 文件中临时添加 `5432:5432`，不要把该配置用于 NAS 或公网环境。
 
-执行迁移和开发服务器：
+执行迁移并启动 API（终端一）：
 
 ```powershell
 uv run alembic upgrade head
 uv run uvicorn fitatlas.main:app --reload
 ```
+
+启动 React 开发服务器（终端二）：
+
+```powershell
+Set-Location frontend
+npm run dev
+```
+
+访问 <http://localhost:5173>。Vite 会把 `/api`、`/health`、`/docs` 和 `/openapi.json` 代理到本机 8000 端口。生产部署不运行 Vite：Dockerfile 先执行 `npm ci && npm run build`，再将产物复制到 Python 镜像，由 FastAPI 同源托管。
 
 ## 4. 配置 LLM
 

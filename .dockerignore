@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+.venv
+.testdeps
+.npm-cache
+frontend/node_modules
+frontend/dist
+src/fitatlas/frontend_dist
+data/postgres
+data/model-cache
+data/uploads
+__pycache__
+*.pyc

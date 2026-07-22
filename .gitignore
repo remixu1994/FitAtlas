@@ -8,6 +8,11 @@
 *.local.yml
 .venv/
 .testdeps/
+.npm-cache/
+frontend/node_modules/
+frontend/dist/
+src/fitatlas/frontend_dist/*
+!src/fitatlas/frontend_dist/.gitkeep
 __pycache__/
 *.py[cod]
 .pytest_cache/
