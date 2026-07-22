@@ -43,6 +43,36 @@ def _services(request: Request):
     return request.app.state.retrieval, request.app.state.settings
 
 
+async def _read_material(
+    file: UploadFile | None,
+    text_content: str | None,
+    title: str,
+    max_upload_mb: int,
+) -> tuple[bytes, str, str]:
+    if file is not None and text_content is not None:
+        raise HTTPException(status_code=422, detail="上传文件和粘贴文本只能选择一种")
+
+    if file is not None:
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix not in ALLOWED_SUFFIXES:
+            raise HTTPException(status_code=415, detail="仅支持 .md、.txt 和 .pdf 文件")
+        content = await file.read(max_upload_mb * 1024 * 1024 + 1)
+        filename = file.filename or f"upload{suffix}"
+        media_type = file.content_type or "application/octet-stream"
+    elif text_content is not None:
+        if not text_content.strip():
+            raise HTTPException(status_code=422, detail="粘贴文本不能为空")
+        content = text_content.encode("utf-8")
+        filename = f"{title.strip()}.txt"
+        media_type = "text/plain; charset=utf-8"
+    else:
+        raise HTTPException(status_code=422, detail="请选择素材文件或粘贴文本正文")
+
+    if len(content) > max_upload_mb * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"素材不能超过 {max_upload_mb} MB")
+    return content, filename, media_type
+
+
 @router.get("/health/live")
 async def live() -> dict[str, str]:
     return {"status": "ok"}
@@ -87,7 +117,8 @@ async def knowledge_stats(session: AsyncSession = Depends(get_session)) -> dict[
 @router.post("/api/v1/documents", response_model=DocumentCreated, status_code=status.HTTP_202_ACCEPTED)
 async def upload_document(
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(None),
+    text_content: str | None = Form(None),
     title: str = Form(..., min_length=1, max_length=300),
     platform: str = Form(..., min_length=1, max_length=50),
     original_url: str | None = Form(None),
@@ -99,12 +130,9 @@ async def upload_document(
     session: AsyncSession = Depends(get_session),
 ) -> DocumentCreated:
     settings: Settings = request.app.state.settings
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in ALLOWED_SUFFIXES:
-        raise HTTPException(status_code=415, detail="仅支持 .md、.txt 和 .pdf 文件")
-    content = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
-    if len(content) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"文件不能超过 {settings.max_upload_mb} MB")
+    content, filename, media_type = await _read_material(
+        file, text_content, title, settings.max_upload_mb
+    )
     if original_url and urlsplit(original_url).scheme.lower() not in {"http", "https"}:
         raise HTTPException(status_code=422, detail="原始链接只支持 http 或 https")
     digest = sha256_bytes(content)
@@ -113,7 +141,8 @@ async def upload_document(
         raise HTTPException(status_code=409, detail=f"相同内容已存在：{duplicate.title}")
 
     document_id = uuid.uuid4()
-    safe_name = SAFE_FILENAME.sub("-", Path(file.filename or f"upload{suffix}").name).strip("-_")
+    suffix = Path(filename).suffix.lower()
+    safe_name = SAFE_FILENAME.sub("-", Path(filename).name).strip("-_")
     if not safe_name or safe_name.lower() in ALLOWED_SUFFIXES:
         safe_name = f"document{suffix}"
     relative_path = f"{document_id}/{safe_name or f'document{suffix}'}"
@@ -126,14 +155,25 @@ async def upload_document(
     )
     document = Document(
         id=document_id, source=source, title=title.strip(), language=language,
-        filename=file.filename or safe_name, media_type=file.content_type or "application/octet-stream",
+        filename=filename, media_type=media_type,
         storage_path=relative_path, sha256=digest,
         tags=[tag.strip() for tag in re.split(r"[,，]", tags) if tag.strip()],
         status=DocumentStatus.draft,
     )
-    job = IngestionJob(document_id=document_id, status=JobStatus.queued, stage="queued")
-    session.add_all([source, document, job])
-    await session.commit()
+    try:
+        session.add_all([source, document])
+        await session.flush()
+        job = IngestionJob(document_id=document_id, status=JobStatus.queued, stage="queued")
+        session.add(job)
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        destination.unlink(missing_ok=True)
+        try:
+            destination.parent.rmdir()
+        except OSError:
+            pass
+        raise
     return DocumentCreated(document_id=document.id, job_id=job.id)
 
 

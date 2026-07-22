@@ -66,6 +66,112 @@ npm run build
 
 ## 3. 数据模型与约束
 
+### ER 图（当前 Schema）
+
+下图对应 `public` Schema 与 Alembic 修订 `0001_initial`，以 `src/fitatlas/models.py` 为模型真源。图中的表名和字段名与 PostgreSQL 实际定义保持一致。
+
+```mermaid
+erDiagram
+    sources ||--o{ documents : "提供素材来源"
+    documents ||--o{ chunks : "拆分为"
+    documents ||--o{ ingestion_jobs : "产生入库任务"
+    documents ||--o{ document_terms : "关联分类词"
+    taxonomy_terms ||--o{ document_terms : "被文档引用"
+    conversations ||--o{ messages : "包含"
+
+    sources {
+        uuid id PK
+        varchar platform
+        text original_url
+        varchar author
+        date published_at
+        text copyright_note
+        timestamptz created_at
+    }
+
+    documents {
+        uuid id PK
+        uuid source_id FK
+        varchar title
+        varchar language
+        varchar filename
+        varchar media_type
+        text storage_path
+        varchar sha256 UK
+        text extracted_text
+        document_status status
+        jsonb tags
+        varchar embedding_model
+        varchar chunk_version
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    chunks {
+        uuid id PK
+        uuid document_id FK
+        integer ordinal
+        text content
+        jsonb heading_path
+        integer page_number
+        varchar start_time
+        varchar end_time
+        integer token_count
+        vector embedding "1024 dimensions"
+        text search_text
+        tsvector search_vector "generated column"
+        timestamptz created_at
+    }
+
+    ingestion_jobs {
+        uuid id PK
+        uuid document_id FK
+        job_status status
+        varchar stage
+        text error
+        integer attempts
+        timestamptz created_at
+        timestamptz started_at
+        timestamptz finished_at
+    }
+
+    taxonomy_terms {
+        uuid id PK
+        varchar kind
+        varchar canonical_name
+        jsonb aliases
+    }
+
+    document_terms {
+        uuid document_id PK, FK
+        uuid term_id PK, FK
+    }
+
+    conversations {
+        uuid id PK
+        varchar title
+        timestamptz created_at
+    }
+
+    messages {
+        uuid id PK
+        uuid conversation_id FK
+        varchar role
+        text content
+        jsonb citations
+        timestamptz created_at
+    }
+```
+
+关键关系与约束：
+
+- 每个 `documents` 必须归属一个 `sources`；来源被文档引用时禁止删除（`ON DELETE RESTRICT`）。
+- 删除文档会级联删除其 `chunks`、`ingestion_jobs` 和 `document_terms` 关联，但不会删除来源。
+- 删除会话会级联删除其 `messages`；消息中的 `citations` 保存回答生成时的引用快照。
+- `document_terms` 使用 `(document_id, term_id)` 复合主键，将文档与分类词连接为多对多关系。
+- `documents.sha256` 具有唯一约束，用于阻止同一素材内容被重复导入。
+- `chunks.embedding` 是 1024 维 pgvector 向量并建立 HNSW cosine 索引；`search_vector` 由 `search_text` 自动生成并建立 GIN 索引。
+
 ### 状态
 
 `Document.status`：
@@ -167,7 +273,7 @@ POST /api/v1/documents
 Content-Type: multipart/form-data
 ```
 
-必填：`file`、`title`、`platform`。可选：`original_url`、`author`、`published_at`、`language`、逗号分隔的 `tags`、`copyright_note`。
+必填：`title`、`platform`，以及 `file` 或 `text_content` 二选一。`file` 支持 Markdown、TXT 和文本型 PDF；`text_content` 会作为 UTF-8 TXT 原始素材保存。可选：`original_url`、`author`、`published_at`、`language`、逗号分隔的 `tags`、`copyright_note`。
 
 成功返回 `202`：
 

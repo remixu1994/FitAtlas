@@ -46,6 +46,26 @@ const VIEW_META: Record<ViewName, { eyebrow: string; title: string }> = {
 
 const EMPTY_STATS: Stats = { documents: 0, published: 0, chunks: 0 };
 
+function todayInputValue(): string {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+function isValidPublishedDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const isRealDate = date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+  return isRealDate && value <= todayInputValue();
+}
+
 function App() {
   const [view, setView] = useState<ViewName>("chat");
   const [stats, setStats] = useState<Stats>(EMPTY_STATS);
@@ -393,7 +413,9 @@ function Score({ label, value }: { label: string; value: string }) {
 }
 
 function ImportView({ onComplete }: { onComplete: () => Promise<void> }) {
+  const [inputMode, setInputMode] = useState<"file" | "text">("file");
   const [file, setFile] = useState<File | null>(null);
+  const [textContent, setTextContent] = useState("");
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState<{ tone: "idle" | "working" | "success" | "error"; text: string }>({
     tone: "idle",
@@ -421,9 +443,21 @@ function ImportView({ onComplete }: { onComplete: () => Promise<void> }) {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!file) return;
+    const hasMaterial = inputMode === "file" ? Boolean(file) : Boolean(textContent.trim());
+    if (!hasMaterial) return;
     const form = new FormData(event.currentTarget);
-    form.set("file", file);
+    if (inputMode === "file" && file) form.set("file", file);
+    if (inputMode === "text") form.set("text_content", textContent);
+    const publishedAt = form.get("published_at");
+    if (typeof publishedAt === "string") {
+      const value = publishedAt.trim();
+      if (!value) {
+        form.delete("published_at");
+      } else if (!isValidPublishedDate(value)) {
+        setStatus({ tone: "error", text: "发布日期必须是有效日期，且不能晚于今天。" });
+        return;
+      }
+    }
     setStatus({ tone: "working", text: "正在上传素材…" });
     try {
       const created = await api.upload(form);
@@ -431,6 +465,7 @@ function ImportView({ onComplete }: { onComplete: () => Promise<void> }) {
       await pollJob(created.job_id);
       formRef.current?.reset();
       setFile(null);
+      setTextContent("");
     } catch (cause) {
       setStatus({ tone: "error", text: cause instanceof Error ? cause.message : "上传失败" });
     }
@@ -445,31 +480,67 @@ function ImportView({ onComplete }: { onComplete: () => Promise<void> }) {
   return (
     <section className="content-view">
       <SectionLead index="03 / INGEST" title="导入可追溯素材">
-        支持 Markdown、TXT 和文本型 PDF，来源信息会跟随每一个知识片段。
+        上传 Markdown、TXT、文本型 PDF，或直接粘贴正文；来源信息会跟随每一个知识片段。
       </SectionLead>
       <form className="upload-form" onSubmit={(event) => void submit(event)} ref={formRef}>
-        <label
-          className={`drop-zone ${dragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
-          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={drop}
-        >
-          <input type="file" accept=".md,.txt,.pdf" onChange={(event: ChangeEvent<HTMLInputElement>) => selectFile(event.target.files?.[0])} />
-          <span className="drop-icon">{file ? <Check size={22} /> : <FileUp size={22} />}</span>
-          <span><strong>{file?.name ?? "选择或拖入素材文件"}</strong><small>{file ? `${(file.size / 1024).toFixed(1)} KB` : "MD / TXT / PDF · 最大 25 MB"}</small></span>
-        </label>
+        <div className="ingest-mode-tabs" aria-label="素材输入方式">
+          <button type="button" className={inputMode === "file" ? "active" : ""} aria-pressed={inputMode === "file"} onClick={() => setInputMode("file")}>
+            <FileUp size={16} />上传文件
+          </button>
+          <button type="button" className={inputMode === "text" ? "active" : ""} aria-pressed={inputMode === "text"} onClick={() => setInputMode("text")}>
+            <FileText size={16} />直接粘贴文本
+          </button>
+        </div>
+        {inputMode === "file" ? (
+          <label
+            className={`drop-zone ${dragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
+            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={drop}
+          >
+            <input type="file" accept=".md,.txt,.pdf" onChange={(event: ChangeEvent<HTMLInputElement>) => selectFile(event.target.files?.[0])} />
+            <span className="drop-icon">{file ? <Check size={22} /> : <FileUp size={22} />}</span>
+            <span><strong>{file?.name ?? "选择或拖入素材文件"}</strong><small>{file ? `${(file.size / 1024).toFixed(1)} KB` : "MD / TXT / PDF · 最大 25 MB"}</small></span>
+          </label>
+        ) : (
+          <label className={`paste-zone ${textContent.trim() ? "has-text" : ""}`}>
+            <span><strong>素材正文</strong><small>纯文本 · 最大 25 MB</small></span>
+            <textarea
+              name="text_content"
+              value={textContent}
+              onChange={(event) => setTextContent(event.target.value)}
+              rows={10}
+              placeholder="在此粘贴已获授权或允许个人学习使用的正文内容…"
+              required
+            />
+            <small>{textContent.length.toLocaleString("zh-CN")} 字符</small>
+          </label>
+        )}
         <div className="field-grid">
           <Field label="标题"><input name="title" required maxLength={300} /></Field>
           <Field label="来源平台"><input name="platform" required placeholder="小红书 / 抖音 / 书籍" /></Field>
           <Field label="原始链接"><input name="original_url" type="url" placeholder="https://" /></Field>
           <Field label="作者"><input name="author" /></Field>
-          <Field label="发布日期"><input name="published_at" type="date" /></Field>
+          <Field label="发布日期">
+            <input
+              name="published_at"
+              type="date"
+              max={todayInputValue()}
+              onInput={(event) => event.currentTarget.setCustomValidity("")}
+              onInvalid={(event) => {
+                const message = event.currentTarget.validity.rangeOverflow
+                  ? "发布日期不能晚于今天。"
+                  : "请输入有效的发布日期。";
+                event.currentTarget.setCustomValidity(message);
+              }}
+            />
+          </Field>
           <Field label="标签"><input name="tags" placeholder="硬拉, 技术, 臀腿" /></Field>
         </div>
         <Field label="版权与使用备注" wide><textarea name="copyright_note" rows={3} placeholder="素材授权范围或个人学习备注" /></Field>
         <div className="form-footer">
           <StatusLine tone={status.tone}>{status.text}</StatusLine>
-          <button className="primary-button" disabled={!file || status.tone === "working"}>
+          <button className="primary-button" disabled={(inputMode === "file" ? !file : !textContent.trim()) || status.tone === "working"}>
             {status.tone === "working" && <LoaderCircle className="spin" size={17} />}
             开始入库
           </button>

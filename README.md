@@ -61,6 +61,7 @@ curl -X POST http://localhost:8000/api/v1/search \
 
 - [概要架构设计](FitAtlas_Architecture_Design.md)
 - [环境搭建与 Unraid 部署](docs/Environment_Setup.md)
+- [Embedding 设计](docs/Embedding_Design.md)
 - [技术开发文档](docs/Technical_Development.md)
 - [Unraid 仅部署 PostgreSQL/pgvector](deploy/unraid-infra/README.md)
 
