@@ -1,0 +1,232 @@
+# FitAtlas 环境搭建与部署
+
+本文覆盖 Windows 11 开发机和 x86/16 GB 以上的 Unraid NAS。生产部署以 Docker Compose 为唯一标准路径。
+
+如果只希望在 Unraid 运行数据库、在开发机运行 FitAtlas，请直接使用 [`deploy/unraid-infra`](../deploy/unraid-infra/README.md)。该模式无需在 Unraid Clone 项目，只需手动复制 Compose、`.env` 和初始化 SQL。
+
+## 1. 前置条件
+
+### Windows 开发机
+
+1. 安装 [Python 3.12](https://www.python.org/downloads/)；安装器中勾选 `Add Python to PATH`。
+2. 安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)：
+
+   ```powershell
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+3. 安装 Docker Desktop，启用 WSL 2 backend，并确认 Docker Compose 可用。
+4. 验证：
+
+   ```powershell
+   python --version
+   uv --version
+   docker version
+   docker compose version
+   ```
+
+Python 必须是 3.12.x。BGE-M3 首次加载需要下载数 GB 模型文件，请保证磁盘空间和网络可用。
+
+### Unraid
+
+- 开启 Docker 服务和 Compose Manager 插件，或在终端使用 Docker Compose plugin。
+- 建议为 FitAtlas 创建 `/mnt/user/appdata/fitatlas/`，至少预留 20 GB。
+- NAS 时间与时区应正确；建议固定局域网地址。
+- 默认 CPU 推理，首次向量化可能较慢。不要把模型缓存放在临时目录。
+
+## 2. Windows 五分钟启动
+
+在仓库根目录执行：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+编辑 `.env`，至少修改：
+
+```dotenv
+POSTGRES_PASSWORD=一个足够长的随机密码
+FITATLAS_DATABASE_URL=postgresql+asyncpg://fitatlas:同一个密码@db:5432/fitatlas
+```
+
+启动并查看状态：
+
+```powershell
+docker compose up -d --build
+docker compose ps
+docker compose logs -f app
+```
+
+首次启动会执行数据库迁移，并在第一次入库/检索时下载 BGE-M3。访问：
+
+- 工作台：<http://localhost:8000>
+- OpenAPI：<http://localhost:8000/docs>
+- 就绪检查：<http://localhost:8000/health/ready>
+
+停止服务不会删除数据：
+
+```powershell
+docker compose down
+```
+
+不要使用 `docker compose down -v`，否则命名卷或未来新增卷可能被删除。
+
+## 3. 本机代码开发
+
+如果需要在容器外运行测试和 API：
+
+```powershell
+uv sync --extra dev
+Copy-Item .env.example .env
+uv run pytest
+uv run ruff check .
+```
+
+数据库仍可由 Compose 提供。由于 `db` 主机名只在 Compose 网络内有效，将本机 `.env` 中连接串改为：
+
+```dotenv
+FITATLAS_DATABASE_URL=postgresql+asyncpg://fitatlas:密码@localhost:5432/fitatlas
+```
+
+默认 Compose 不向宿主机开放数据库端口。若确实需要容器外调试，可在本机专用 override 文件中临时添加 `5432:5432`，不要把该配置用于 NAS 或公网环境。
+
+执行迁移和开发服务器：
+
+```powershell
+uv run alembic upgrade head
+uv run uvicorn fitatlas.main:app --reload
+```
+
+## 4. 配置 LLM
+
+不配置 LLM 也能入库、检索，并在聊天页返回相关引用片段。要生成完整回答，在 `.env` 中填写 OpenAI-compatible 服务：
+
+```dotenv
+FITATLAS_LLM_BASE_URL=https://your-provider.example/v1
+FITATLAS_LLM_API_KEY=your-secret
+FITATLAS_LLM_MODEL=your-chat-model
+```
+
+对于本地兼容服务，将 Base URL 指向 NAS/局域网中的服务地址。容器内的 `localhost` 指 FitAtlas 容器自身，不能代表 Unraid 宿主机。
+
+常用 RAG 参数：
+
+```dotenv
+FITATLAS_VECTOR_CANDIDATES=20
+FITATLAS_KEYWORD_CANDIDATES=20
+FITATLAS_CONTEXT_LIMIT=8
+FITATLAS_MIN_VECTOR_SIMILARITY=0.40
+FITATLAS_EMBEDDING_DEVICE=cpu
+```
+
+修改 `FITATLAS_EMBEDDING_MODEL` 后必须对已有文档重新索引；不同维度的模型还需要数据库迁移，第一版数据库列固定为 1024 维。
+
+## 5. Unraid 部署
+
+### 5.1 目录
+
+```text
+/mnt/user/appdata/fitatlas/
+├── postgres/
+├── uploads/
+├── model-cache/
+└── project/
+```
+
+将仓库放入 `project`，在 `.env` 中配置绝对宿主机目录：
+
+```dotenv
+FITATLAS_POSTGRES_DIR=/mnt/user/appdata/fitatlas/postgres
+FITATLAS_UPLOAD_DIR_HOST=/mnt/user/appdata/fitatlas/uploads
+FITATLAS_MODEL_CACHE_DIR=/mnt/user/appdata/fitatlas/model-cache
+FITATLAS_BIND_ADDRESS=0.0.0.0
+FITATLAS_PORT=8000
+POSTGRES_PASSWORD=替换为随机密码
+```
+
+### 5.2 启动
+
+```bash
+cd /mnt/user/appdata/fitatlas/project
+docker compose pull
+docker compose build --pull
+docker compose up -d
+docker compose ps
+```
+
+浏览器访问 `http://NAS局域网地址:8000`。数据库容器没有宿主机端口，不应从局域网直接访问。
+
+### 5.3 模型预热
+
+第一次提交检索或入库会下载模型并产生较长延迟。可以先上传一份很短的 TXT，等待任务成功，再进行批量导入。模型下载后保存在 `model-cache`，重建应用镜像不需要再次下载。
+
+## 6. 反向代理与安全
+
+- 第一版没有登录功能，仅允许可信局域网访问。
+- 如果通过 Unraid 反向代理开放，必须先增加身份认证、HTTPS、请求大小限制和速率限制。
+- 不要映射 PostgreSQL 的 5432 端口。
+- `.env` 权限应仅限管理员；不要在日志或截图中暴露 Key。
+- 上传的原始素材可能有版权，仅导入获得授权或个人学习允许使用的内容。
+
+## 7. 备份与恢复
+
+### 数据分级
+
+| 目录 | 重要性 | 处理 |
+|---|---|---|
+| `postgres` | 关键 | 每日数据库逻辑备份 + 定期目录快照 |
+| `uploads` | 关键 | 与数据库备份保持同一时间点 |
+| `model-cache` | 可重建 | 可不备份 |
+| `.env` | 机密 | 加密离线备份 |
+
+逻辑备份示例：
+
+```bash
+docker compose exec -T db pg_dump -U fitatlas -d fitatlas -Fc > fitatlas.dump
+```
+
+恢复前先停止应用，避免写入：
+
+```bash
+docker compose stop app
+docker compose exec -T db pg_restore -U fitatlas -d fitatlas --clean --if-exists < fitatlas.dump
+docker compose start app
+```
+
+恢复后检查 `/health/ready`，随机打开一条引用，并对一份文档执行重新索引验证原始文件挂载正常。
+
+## 8. 升级
+
+1. 同时备份数据库、uploads 和 `.env`。
+2. 拉取代码并查看迁移说明。
+3. 构建新镜像：`docker compose build --pull`。
+4. 启动：`docker compose up -d`；应用启动时自动执行 `alembic upgrade head`。
+5. 验证健康检查、文档数量、检索和引用。
+
+容器镜像与 Python 依赖已固定版本。升级依赖必须先在开发环境运行测试和评测集。
+
+## 9. 常见故障
+
+### 应用一直 unhealthy
+
+```bash
+docker compose logs --tail=200 app
+docker compose logs --tail=100 db
+```
+
+常见原因是数据库密码不一致、目录权限不足或迁移失败。
+
+### 入库任务失败
+
+- `PDF 中没有可提取文本`：这是扫描版 PDF，先在外部执行 OCR 再上传。
+- `Permission denied`：确认 uploads 目录允许容器用户写入。
+- 模型下载失败：检查 NAS DNS、代理和 Hugging Face 访问；也可在可联网机器预下载后复制缓存。
+- 内存不足：确保没有并行启动多个 app 实例，降低上传批量，并观察 Unraid 内存。
+
+### 查询很慢
+
+第一次查询需要加载模型；后续仍慢时记录 CPU、内存和查询时延。不要立即更换数据库，先确认 HNSW 索引存在并降低候选数。CPU NAS 的批量入库应安排在低峰期。
+
+### 修改模型后向量报维度错误
+
+当前 schema 固定 1024 维，只能直接使用输出维度相同的模型。更换维度必须创建迁移、清空并重建所有 chunk 向量。

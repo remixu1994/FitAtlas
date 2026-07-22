@@ -1,2 +1,83 @@
 # FitAtlas
-FitAtlas is a fitness domain knowledge engine that organizes exercise science, movement techniques, common mistakes, and training insights into a structured, searchable knowledge base. It provides semantic retrieval through RAG technology and serves as a foundation for AI assistants, fitness applications, and intelligent training systems.
+
+FitAtlas 是一个可追溯的健身领域 RAG 知识库。它把 Markdown、TXT 和文本型 PDF 转换为可检索的知识片段，使用 BGE-M3、PostgreSQL 全文检索与 pgvector 提供中文友好的混合检索，并通过 OpenAI-compatible LLM 输出带来源引用的回答。
+
+## 能做什么
+
+- 人工导入抖音、小红书、书籍或课程的合规整理文本；
+- 保留原链接、作者、平台、PDF 页码和标题路径；
+- 查看向量、关键词和 RRF 融合排名；
+- 在没有 LLM Key 时直接返回相关证据；
+- 在 Windows 开发，在 x86 Unraid NAS 上用 Compose 部署。
+
+## 五分钟启动
+
+需要 Docker Desktop 或 Docker Engine + Compose：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+编辑 `.env`，将 `POSTGRES_PASSWORD` 和数据库连接串中的密码设为相同的强密码，然后：
+
+```powershell
+docker compose up -d --build
+docker compose ps
+```
+
+打开：
+
+- 工作台：<http://localhost:8000>
+- API 文档：<http://localhost:8000/docs>
+- 健康检查：<http://localhost:8000/health/ready>
+
+首次检索或入库会下载 `BAAI/bge-m3`，CPU 环境需要等待。未配置 LLM 时聊天会返回最相关的引用片段。
+
+## 最小 API 示例
+
+```bash
+curl -X POST http://localhost:8000/api/v1/documents \
+  -F "file=@exercise-guide.md" \
+  -F "title=罗马尼亚硬拉动作指南" \
+  -F "platform=个人笔记" \
+  -F "tags=硬拉,臀腿,技术"
+```
+
+取得 `job_id` 后查询处理状态：
+
+```bash
+curl http://localhost:8000/api/v1/ingestion-jobs/JOB_ID
+```
+
+检索：
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"query":"RDL 时如何保持脊柱中立？","limit":5}'
+```
+
+## 文档
+
+- [概要架构设计](FitAtlas_Architecture_Design.md)
+- [环境搭建与 Unraid 部署](docs/Environment_Setup.md)
+- [技术开发文档](docs/Technical_Development.md)
+- [Unraid 仅部署 PostgreSQL/pgvector](deploy/unraid-infra/README.md)
+
+## 开发验证
+
+```powershell
+uv sync --extra dev
+uv run pytest
+uv run ruff check .
+```
+
+导入覆盖评测主题的资料后：
+
+```powershell
+uv run fitatlas-eval --api-url http://localhost:8000
+```
+
+## 安全与内容边界
+
+第一版没有用户认证，只能部署在可信局域网。它不抓取或绕过抖音、小红书等平台限制；导入者负责确认素材授权。健身问答不构成医疗诊断，持续疼痛、受伤或疾病问题应咨询合格专业人员。

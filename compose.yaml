@@ -1,0 +1,46 @@
+name: fitatlas
+services:
+  db:
+    image: pgvector/pgvector:0.8.5-pg17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-fitatlas}
+      POSTGRES_USER: ${POSTGRES_USER:-fitatlas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ${FITATLAS_POSTGRES_DIR:-./data/postgres}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [fitatlas]
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fitatlas:0.1.0
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      FITATLAS_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-fitatlas}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-fitatlas}
+      FITATLAS_UPLOAD_DIR: /data/uploads
+    ports:
+      - "${FITATLAS_BIND_ADDRESS:-0.0.0.0}:${FITATLAS_PORT:-8000}:8000"
+    volumes:
+      - ${FITATLAS_UPLOAD_DIR_HOST:-./data/uploads}:/data/uploads
+      - ${FITATLAS_MODEL_CACHE_DIR:-./data/model-cache}:/models/huggingface
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    networks: [fitatlas]
+
+networks:
+  fitatlas:
+    driver: bridge
