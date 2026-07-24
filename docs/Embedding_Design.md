@@ -13,14 +13,14 @@ Embedding 子系统负责把素材片段和用户查询映射到同一个向量�
 
 | 项目 | 当前实现 |
 |---|---|
-| Provider | 本地 `LocalBgeM3Provider` |
+| Provider | 本地 `LocalBgeM3Provider` 或远程 `TeiEmbeddingProvider` |
 | 模型 | `BAAI/bge-m3` |
 | 输出维度 | 1024 |
 | 相似度 | 归一化向量 + cosine distance |
-| 推理设备 | CPU 默认，可通过配置切换 |
+| 推理设备 | 本地 CPU 默认，或 NAS 上的 TEI |
 | 批大小 | 8 |
-| 并发 | 单进程内使用异步锁串行执行 |
-| 模型加载 | 首次调用时懒加载，进程内复用 |
+| 并发 | 本地 Provider 串行执行；TEI 由服务端调度 |
+| 模型加载 | 本地首次调用时懒加载；TEI 由远程服务管理 |
 | 调度 | FastAPI 进程内的异步 Ingestion Worker |
 | 向量存储 | PostgreSQL 17 + pgvector `vector(1024)` |
 | 向量索引 | HNSW，`vector_cosine_ops` |
@@ -113,6 +113,8 @@ Worker 每秒检查一次队列，使用 `FOR UPDATE SKIP LOCKED` 领取最早�
 
 ### 4.5 向量生成
 
+`FITATLAS_EMBEDDING_PROVIDER=local` 时，Provider 首次执行 `_load()` 并在应用进程内推理。
+
 Provider 首次执行 `_load()` 时调用：
 
 ```python
@@ -131,6 +133,12 @@ model.encode(
 ```
 
 同步的模型加载和 CPU 推理通过 `anyio.to_thread.run_sync` 放到工作线程，避免阻塞 FastAPI 事件循环。Provider 外层使用 `asyncio.Lock`，确保同一进程内只有一个 Embedding 调用进入模型；入库与查询会共享这把锁。
+
+`FITATLAS_EMBEDDING_PROVIDER=tei` 时，应用把文本按
+`FITATLAS_EMBEDDING_BATCH_SIZE` 拆批，调用 `${FITATLAS_EMBEDDING_BASE_URL}/embed`。
+远程响应必须与输入数量一致，每条向量必须是配置的 1024 维、仅含有限数值且范数非零。
+Provider 会再次进行 L2 归一化，因此不依赖 TEI 是否已经归一化输出。连接失败、HTTP 错误或
+响应契约错误都会让当前入库任务失败，不会发布半成品 chunks。
 
 ### 4.6 索引写入
 
@@ -349,10 +357,11 @@ failed
 
 ### P2：Provider 扩展
 
-1. 增加 OpenAI-compatible Embedding Provider。
-2. 评估 GPU、本地独立推理进程或局域网 Embedding 服务。
-3. 对多进程部署拆分独立 Worker 和任务队列。
-4. 通过黄金问题集决定是否引入更小模型、量化模型或 Reranker。
+1. 已完成 Hugging Face TEI 局域网 Provider。
+2. 按需增加 OpenAI-compatible Embedding Provider。
+3. 评估 TEI GPU 部署并记录 CPU/GPU 基线。
+4. 对多进程部署拆分独立 Worker 和任务队列。
+5. 通过黄金问题集决定是否引入更小模型、量化模型或 Reranker。
 
 ## 13. 验收标准
 

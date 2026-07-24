@@ -35,6 +35,7 @@ dev = [
 
 [project.scripts]
 fitatlas-eval = "fitatlas.evaluate:main"
+fitatlas-trace-retrieval = "fitatlas.trace_retrieval:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fitatlas"]

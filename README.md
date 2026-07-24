@@ -31,7 +31,9 @@ docker compose ps
 - API 文档：<http://localhost:8000/docs>
 - 健康检查：<http://localhost:8000/health/ready>
 
-首次检索或入库会下载 `BAAI/bge-m3`，CPU 环境需要等待。未配置 LLM 时聊天会返回最相关的引用片段。
+默认在 FitAtlas 进程中加载 `BAAI/bge-m3`，首次检索或入库需要下载模型。也可以把
+`FITATLAS_EMBEDDING_PROVIDER` 设为 `tei`，通过局域网复用 NAS 上的 Hugging Face
+Text Embeddings Inference 服务。未配置 LLM 时聊天会返回最相关的引用片段。
 
 ## 最小 API 示例
 
@@ -61,6 +63,9 @@ curl -X POST http://localhost:8000/api/v1/search \
 
 - [概要架构设计](FitAtlas_Architecture_Design.md)
 - [环境搭建与 Unraid 部署](docs/Environment_Setup.md)
+- [系统运行流程](docs/Runtime_Workflow.md)
+- [PostgreSQL 数据库设计](docs/PostgreSQL_Design.md)
+- [检索调试指南](docs/Retrieval_Debugging.md)
 - [Embedding 设计](docs/Embedding_Design.md)
 - [技术开发文档](docs/Technical_Development.md)
 - [Unraid 仅部署 PostgreSQL/pgvector](deploy/unraid-infra/README.md)

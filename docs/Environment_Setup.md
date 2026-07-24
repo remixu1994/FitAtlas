@@ -113,6 +113,15 @@ npm run dev
 
 访问 <http://localhost:5173>。Vite 会把 `/api`、`/health`、`/docs` 和 `/openapi.json` 代理到本机 8000 端口。生产部署不运行 Vite：Dockerfile 先执行 `npm ci && npm run build`，再将产物复制到 Python 镜像，由 FastAPI 同源托管。
 
+Windows 直接运行 Python 时，上传目录必须使用 Windows 可写路径，不要沿用容器内的
+`/data/uploads`：
+
+```dotenv
+FITATLAS_UPLOAD_DIR=D:/GitHub/FitAtlas/data/uploads
+```
+
+Docker/Compose 容器中仍使用 `/data/uploads`，并通过 volume 映射到宿主机持久化目录。
+
 ## 4. 配置 LLM
 
 不配置 LLM 也能入库、检索，并在聊天页返回相关引用片段。要生成完整回答，在 `.env` 中填写 OpenAI-compatible 服务：
@@ -136,6 +145,35 @@ FITATLAS_EMBEDDING_DEVICE=cpu
 ```
 
 修改 `FITATLAS_EMBEDDING_MODEL` 后必须对已有文档重新索引；不同维度的模型还需要数据库迁移，第一版数据库列固定为 1024 维。
+
+### 4.1 使用 NAS 上的 TEI
+
+如果 Unraid 已运行 BGE-M3 的 Hugging Face Text Embeddings Inference 容器，本地 Python
+应用不再下载或加载模型，只负责入库、检索和问答编排。在 `.env` 中配置：
+
+```dotenv
+FITATLAS_EMBEDDING_PROVIDER=tei
+FITATLAS_EMBEDDING_MODEL=BAAI/bge-m3
+FITATLAS_EMBEDDING_BASE_URL=http://192.168.31.13:8088
+FITATLAS_EMBEDDING_TIMEOUT_SECONDS=120
+FITATLAS_EMBEDDING_DIMENSIONS=1024
+FITATLAS_EMBEDDING_BATCH_SIZE=8
+```
+
+`EMBEDDING_BASE_URL` 填服务根地址，不要附加 `/embed`。应用会调用 `POST /embed`，并将批大小
+限制在 32 以内以兼容 TEI 的默认客户端批处理限制。若 TEI 配置了 `--api-key`，还需设置
+`FITATLAS_EMBEDDING_API_KEY`。
+
+切换前可直接验证服务：
+
+```bash
+curl http://192.168.31.13:8088/embed \
+  -H "Content-Type: application/json" \
+  -d '{"inputs":["罗马尼亚硬拉主要训练哪些肌群？"]}'
+```
+
+返回值应是外层数量与输入一致、每个向量 1024 维的二维数组。同一知识库不能混用本地和远程
+不同模型版本产生的向量；切换模型、revision 或 pooling 后应执行全量重建索引。
 
 ## 5. Unraid 部署
 
