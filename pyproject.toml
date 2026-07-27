@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fitatlas"
+version = "0.1.0"
+description = "A traceable fitness-domain RAG knowledge base"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "alembic==1.14.1",
+  "asyncpg==0.30.0",
+  "fastapi==0.115.8",
+  "httpx==0.28.1",
+  "jieba==0.42.1",
+  "pgvector==0.3.6",
+  "pydantic-settings==2.7.1",
+  "pypdf==5.2.0",
+  "python-multipart==0.0.20",
+  "sentence-transformers==3.4.1",
+  "sqlalchemy==2.0.38",
+  "sse-starlette==2.2.1",
+  "uvicorn[standard]==0.34.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "aiosqlite==0.21.0",
+  "pytest==8.3.4",
+  "pytest-asyncio==0.25.3",
+  "pytest-cov==6.0.0",
+  "ruff==0.9.6",
+]
+
+[project.scripts]
+fitatlas-eval = "fitatlas.evaluate:main"
+fitatlas-trace-retrieval = "fitatlas.trace_retrieval:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fitatlas"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008"]
