@@ -8,6 +8,9 @@ RUN npm run build
 
 FROM python:3.12.9-slim-bookworm AS runtime
 
+ARG FITATLAS_UID=10001
+ARG FITATLAS_GID=10001
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/models/huggingface
@@ -22,7 +25,8 @@ COPY --from=frontend-build /web/dist /usr/local/lib/python3.12/site-packages/fit
 COPY alembic.ini ./
 COPY migrations ./migrations
 
-RUN addgroup --system fitatlas && adduser --system --ingroup fitatlas fitatlas \
+RUN addgroup --system --gid "${FITATLAS_GID}" fitatlas \
+    && adduser --system --uid "${FITATLAS_UID}" --ingroup fitatlas fitatlas \
     && mkdir -p /data/uploads /models/huggingface \
     && chown -R fitatlas:fitatlas /app /data /models
 USER fitatlas

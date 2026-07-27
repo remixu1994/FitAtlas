@@ -45,6 +45,22 @@ const VIEW_META: Record<ViewName, { eyebrow: string; title: string }> = {
 };
 
 const EMPTY_STATS: Stats = { documents: 0, published: 0, chunks: 0 };
+const LIBRARY_PAGE_SIZE = 25;
+
+function createUuid(): string {
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 function todayInputValue(): string {
   const now = new Date();
@@ -194,10 +210,10 @@ function ChatView() {
     if (!question || loading) return;
     setQuery("");
     setLoading(true);
-    const assistantId = crypto.randomUUID();
+    const assistantId = createUuid();
     setMessages((items) => [
       ...items,
-      { id: crypto.randomUUID(), role: "user", content: question },
+      { id: createUuid(), role: "user", content: question },
       { id: assistantId, role: "assistant", content: "", streaming: true }
     ]);
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
@@ -564,12 +580,16 @@ function LibraryView({ onChange }: { onChange: () => Promise<void> }) {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
   const [workingId, setWorkingId] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [total, setTotal] = useState(0);
 
-  const load = async () => {
+  const load = async (targetPage = page) => {
     setLoading(true);
     setError("");
     try {
-      setDocuments(await api.documents());
+      const result = await api.documents(targetPage * LIBRARY_PAGE_SIZE, LIBRARY_PAGE_SIZE);
+      setDocuments(result.items);
+      setTotal(result.total);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "知识库加载失败");
     } finally {
@@ -577,7 +597,7 @@ function LibraryView({ onChange }: { onChange: () => Promise<void> }) {
     }
   };
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load(page); }, [page]);
 
   const visibleDocuments = useMemo(() => {
     const keyword = filter.trim().toLowerCase();
@@ -604,12 +624,12 @@ function LibraryView({ onChange }: { onChange: () => Promise<void> }) {
         <SectionLead index="04 / LIBRARY" title="知识库">
           检查素材状态、来源与索引版本，保持知识边界清晰。
         </SectionLead>
-        <button className="quiet-button" onClick={() => void load()}><RefreshCw size={15} />刷新</button>
+        <button className="quiet-button" onClick={() => void load(page)}><RefreshCw size={15} />刷新</button>
       </div>
       <div className="library-tools">
         <Search size={16} />
         <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="筛选标题、来源、作者或标签" />
-        <span>{visibleDocuments.length} ITEMS</span>
+        <span>{visibleDocuments.length} / {total} ITEMS</span>
       </div>
       {error && <InlineError>{error}</InlineError>}
       <div className="document-table">
@@ -626,6 +646,25 @@ function LibraryView({ onChange }: { onChange: () => Promise<void> }) {
           </div>
         ))}
         {!loading && visibleDocuments.length === 0 && <EmptyLine>没有匹配的素材。</EmptyLine>}
+      </div>
+      <div className="library-pagination">
+        <button
+          className="quiet-button"
+          disabled={loading || page === 0}
+          onClick={() => setPage((value) => Math.max(0, value - 1))}
+        >
+          上一页
+        </button>
+        <span>
+          第 {page + 1} / {Math.max(1, Math.ceil(total / LIBRARY_PAGE_SIZE))} 页
+        </span>
+        <button
+          className="quiet-button"
+          disabled={loading || (page + 1) * LIBRARY_PAGE_SIZE >= total}
+          onClick={() => setPage((value) => value + 1)}
+        >
+          下一页
+        </button>
       </div>
     </section>
   );

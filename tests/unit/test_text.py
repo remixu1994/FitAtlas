@@ -17,7 +17,10 @@ def test_clean_text_normalizes_whitespace() -> None:
 
 
 def test_sha256_is_stable() -> None:
-    assert sha256_bytes(b"fitatlas") == "f1234162baa3dc75008944098122ee56017520956e77824e8450852583e9c793"
+    assert (
+        sha256_bytes(b"fitatlas")
+        == "f1234162baa3dc75008944098122ee56017520956e77824e8450852583e9c793"
+    )
 
 
 def test_alias_expands_rdl_cross_language() -> None:
@@ -48,7 +51,9 @@ def test_chunking_splits_large_sections_and_keeps_metadata() -> None:
 
 
 def test_chunking_splits_a_single_long_paragraph() -> None:
-    chunks = chunk_sections([ExtractedSection("动作" * 100, [])], target_tokens=20, overlap_tokens=0)
+    chunks = chunk_sections(
+        [ExtractedSection("动作" * 100, [])], target_tokens=20, overlap_tokens=0
+    )
     assert len(chunks) > 1
 
 
@@ -60,4 +65,7 @@ def test_chunking_preserves_transcript_timecodes() -> None:
 
 def test_medical_notice_detection() -> None:
     assert needs_medical_notice("硬拉时腰疼怎么办")
+    assert needs_medical_notice("Shoulder pain after bench press")
+    assert needs_medical_notice("How should I rehab this injury?")
     assert not needs_medical_notice("硬拉的握距怎么选")
+    assert not needs_medical_notice("How do I train without a bench?")

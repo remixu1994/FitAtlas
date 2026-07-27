@@ -3,7 +3,7 @@ from io import BytesIO
 import pytest
 from fastapi import HTTPException, UploadFile
 
-from fitatlas.api import _read_material
+from fitatlas.api import _read_material, _required_text, _safe_upload_filename
 
 
 @pytest.mark.asyncio
@@ -44,3 +44,20 @@ async def test_read_material_rejects_file_and_text_together() -> None:
 async def test_read_material_rejects_oversized_pasted_text() -> None:
     with pytest.raises(HTTPException, match="素材不能超过 1 MB"):
         await _read_material(None, "a" * (1024 * 1024 + 1), "超限素材", 1)
+
+
+def test_safe_upload_filename_preserves_suffix_and_bounds_component() -> None:
+    filename = _safe_upload_filename(f"{'a' * 300}.md")
+
+    assert filename.endswith(".md")
+    assert len(filename.encode("utf-8")) <= 180
+
+
+def test_safe_upload_filename_uses_fallback_for_non_ascii_name() -> None:
+    assert _safe_upload_filename("胸部训练.md") == "document.md"
+
+
+def test_required_text_strips_and_rejects_whitespace() -> None:
+    assert _required_text("  胸部训练  ", "标题") == "胸部训练"
+    with pytest.raises(HTTPException, match="标题不能为空"):
+        _required_text(" \n ", "标题")

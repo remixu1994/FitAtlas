@@ -20,6 +20,13 @@ export interface DocumentItem {
   created_at: string;
 }
 
+export interface DocumentPage {
+  items: DocumentItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface Citation {
   id: string;
   chunk_id: string;

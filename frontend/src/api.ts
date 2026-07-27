@@ -1,4 +1,4 @@
-import type { DocumentItem, Job, SearchResponse, Stats } from "./types";
+import type { DocumentPage, Job, SearchResponse, Stats } from "./types";
 
 async function parseError(response: Response): Promise<Error> {
   try {
@@ -25,7 +25,8 @@ export const api = {
     }
   },
   stats: () => request<Stats>("/api/v1/stats"),
-  documents: () => request<DocumentItem[]>("/api/v1/documents"),
+  documents: (offset = 0, limit = 50) =>
+    request<DocumentPage>(`/api/v1/documents?offset=${offset}&limit=${limit}`),
   upload: (form: FormData) =>
     request<{ document_id: string; job_id: string; status: string }>("/api/v1/documents", {
       method: "POST",

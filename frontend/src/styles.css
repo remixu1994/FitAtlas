@@ -165,6 +165,7 @@ a.citation-row:hover { color: var(--accent); transform: translateX(3px); }
 .library-tools input { flex: 1; padding: 7px 0; border: 0; outline: 0; background: transparent; }
 .library-tools > span { color: var(--muted); font: 9px "DM Mono", monospace; }
 .document-table { margin-top: 25px; }
+.library-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding-top: 18px; color: var(--muted); font-size: 12px; }
 .table-head, .document-row { display: grid; grid-template-columns: minmax(240px, 2fr) minmax(130px, 1fr) 110px 110px 35px; gap: 20px; align-items: center; }
 .table-head { padding: 10px 0; color: var(--muted); border-bottom: 1px solid var(--line); font-size: 10px; }
 .document-row { min-height: 78px; border-bottom: 1px solid var(--line); transition: background .2s, padding .2s; }

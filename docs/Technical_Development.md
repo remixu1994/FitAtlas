@@ -319,6 +319,25 @@ Content-Type: multipart/form-data
 
 可能错误：`409` 重复内容、`413` 超限、`415` 类型不支持、`422` 字段错误。
 
+### 分页查询文档
+
+```http
+GET /api/v1/documents?offset=0&limit=50
+```
+
+`offset` 最小为 0；`limit` 范围为 1–100。返回：
+
+```json
+{
+  "items": [],
+  "total": 125,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+工作台使用该契约提供上一页/下一页，不再静默隐藏第 100 份之后的文档。
+
 ### 查询任务
 
 ```http

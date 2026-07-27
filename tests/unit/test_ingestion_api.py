@@ -52,6 +52,19 @@ def test_ingestion_metadata_is_strict_and_normalizes_tags() -> None:
         IngestionMetadata.model_validate(invalid)
 
 
+def test_ingestion_metadata_strips_required_text_and_rejects_blanks() -> None:
+    payload = metadata_payload()
+    payload["source"]["platform"] = "  小红书  "
+    payload["document"]["title"] = "  卧推技术  "
+    metadata = IngestionMetadata.model_validate(payload)
+    assert metadata.source.platform == "小红书"
+    assert metadata.document.title == "卧推技术"
+
+    payload["document"]["title"] = "   "
+    with pytest.raises(ValidationError):
+        IngestionMetadata.model_validate(payload)
+
+
 def test_parse_ingestion_metadata_returns_structured_validation_error() -> None:
     with pytest.raises(HTTPException) as captured:
         _parse_ingestion_metadata('{"schema_version":"2.0"}')
@@ -118,3 +131,7 @@ def test_openapi_exposes_ingestion_contract_and_bearer_security() -> None:
         "type": "http",
         "scheme": "bearer",
     }
+    documents_schema = specification["paths"]["/api/v1/documents"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    assert documents_schema["$ref"].endswith("/DocumentPage")

@@ -17,7 +17,13 @@ ALIASES = {
     "卧推": "卧推 bench press",
 }
 
-MEDICAL_TERMS = re.compile(r"疼|痛|受伤|损伤|疾病|康复|诊断|骨折|炎症|麻木|眩晕|呼吸困难")
+MEDICAL_TERMS = re.compile(
+    r"疼|痛|受伤|损伤|疾病|康复|诊断|骨折|炎症|麻木|眩晕|呼吸困难"
+    r"|\b(?:pain(?:ful)?|injur(?:y|ies|ed)|disease|diagnos(?:is|e|ed)|"
+    r"rehab(?:ilitation)?|fracture|inflamm(?:ation|ed)|numb(?:ness)?|"
+    r"dizz(?:y|iness)|shortness of breath)\b",
+    re.IGNORECASE,
+)
 TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)?")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 TIMECODE_RE = re.compile(r"\[(?P<time>(?:\d{1,2}:)?\d{2}:\d{2}(?:\.\d{1,3})?)\]")
@@ -112,7 +118,9 @@ def chunk_sections(
 ) -> list[TextChunk]:
     chunks: list[TextChunk] = []
     for section in sections:
-        raw_paragraphs = [item.strip() for item in re.split(r"\n\s*\n", section.text) if item.strip()]
+        raw_paragraphs = [
+            item.strip() for item in re.split(r"\n\s*\n", section.text) if item.strip()
+        ]
         paragraphs: list[str] = []
         for paragraph in raw_paragraphs:
             if len(approximate_tokens(paragraph)) <= target_tokens:
@@ -134,10 +142,16 @@ def chunk_sections(
             if current and current_count + paragraph_count > target_tokens:
                 content = "\n\n".join(current)
                 times = TIMECODE_RE.findall(content)
-                chunks.append(TextChunk(
-                    content, section.heading_path, section.page_number, current_count,
-                    times[0] if times else None, times[-1] if times else None,
-                ))
+                chunks.append(
+                    TextChunk(
+                        content,
+                        section.heading_path,
+                        section.page_number,
+                        current_count,
+                        times[0] if times else None,
+                        times[-1] if times else None,
+                    )
+                )
                 overlap: list[str] = []
                 overlap_count = 0
                 for previous in reversed(current):
@@ -152,10 +166,16 @@ def chunk_sections(
         if current:
             content = "\n\n".join(current)
             times = TIMECODE_RE.findall(content)
-            chunks.append(TextChunk(
-                content, section.heading_path, section.page_number, current_count,
-                times[0] if times else None, times[-1] if times else None,
-            ))
+            chunks.append(
+                TextChunk(
+                    content,
+                    section.heading_path,
+                    section.page_number,
+                    current_count,
+                    times[0] if times else None,
+                    times[-1] if times else None,
+                )
+            )
     return chunks
 
 

@@ -29,8 +29,8 @@ services:
     ports:
       - "${FITATLAS_BIND_ADDRESS:-0.0.0.0}:${FITATLAS_PORT:-8000}:8000"
     volumes:
-      - ${FITATLAS_UPLOAD_DIR_HOST:-./data/uploads}:/data/uploads
-      - ${FITATLAS_MODEL_CACHE_DIR:-./data/model-cache}:/models/huggingface
+      - fitatlas-uploads:/data/uploads
+      - fitatlas-model-cache:/models/huggingface
     depends_on:
       db:
         condition: service_healthy
@@ -44,3 +44,7 @@ services:
 networks:
   fitatlas:
     driver: bridge
+
+volumes:
+  fitatlas-uploads:
+  fitatlas-model-cache:

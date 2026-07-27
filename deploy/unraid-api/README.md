@@ -40,9 +40,13 @@ GitHub Actions 发布镜像不需要这个 PAT，它使用仓库自动生成的 
 ```bash
 mkdir -p /mnt/user/appdata/fitatlas/uploads
 mkdir -p /mnt/user/appdata/fitatlas/model-cache
+chown -R 10001:10001 /mnt/user/appdata/fitatlas/uploads
+chown -R 10001:10001 /mnt/user/appdata/fitatlas/model-cache
 ```
 
 使用远程 TEI 时通常不会写入模型缓存，但保留目录可方便以后切换本地 Embedding。
+GHCR 镜像默认以 UID/GID `10001:10001` 运行；上面的 ownership 设置确保 bind mount
+不会覆盖镜像内权限后导致上传失败。
 
 ## 4. 在 Unraid Docker 页面添加容器
 

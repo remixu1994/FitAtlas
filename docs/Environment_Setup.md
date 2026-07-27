@@ -187,21 +187,22 @@ curl http://192.168.31.13:8088/embed \
 ```text
 /mnt/user/appdata/fitatlas/
 ├── postgres/
-├── uploads/
-├── model-cache/
 └── project/
 ```
 
-将仓库放入 `project`，在 `.env` 中配置绝对宿主机目录：
+将仓库放入 `project`，在 `.env` 中配置 PostgreSQL 绝对宿主机目录：
 
 ```dotenv
 FITATLAS_POSTGRES_DIR=/mnt/user/appdata/fitatlas/postgres
-FITATLAS_UPLOAD_DIR_HOST=/mnt/user/appdata/fitatlas/uploads
-FITATLAS_MODEL_CACHE_DIR=/mnt/user/appdata/fitatlas/model-cache
 FITATLAS_BIND_ADDRESS=0.0.0.0
 FITATLAS_PORT=8000
 POSTGRES_PASSWORD=替换为随机密码
 ```
+
+默认 Compose 对 uploads 和模型缓存使用 Docker named volumes，使卷继承镜像内
+`fitatlas` 用户的目录权限，避免 Linux bind mount 覆盖镜像内 `chown`。如果需要直接
+访问宿主机目录，请参照
+[Unraid API 镜像部署说明](../deploy/unraid-api/README.md)设置 UID/GID 与权限。
 
 ### 5.2 启动
 

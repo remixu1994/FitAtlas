@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import secrets
 import uuid
@@ -14,6 +15,7 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -42,6 +44,7 @@ from fitatlas.models import (
 from fitatlas.schemas import (
     ChatRequest,
     DocumentCreated,
+    DocumentPage,
     DocumentRead,
     IngestionMetadata,
     IngestionResponse,
@@ -53,9 +56,11 @@ from fitatlas.services.providers import OpenAICompatibleChatProvider
 from fitatlas.services.text import needs_medical_notice, sha256_bytes
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 ALLOWED_SUFFIXES = {".md", ".txt", ".pdf"}
 SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9._:-]+$")
+MAX_FILENAME_BYTES = 180
 ingestion_bearer = HTTPBearer(auto_error=False, scheme_name="IngestionApiKey")
 
 
@@ -68,6 +73,59 @@ def _ingestion_error(status_code: int, code: str, detail: str) -> HTTPException:
         status_code=status_code,
         detail={"code": code, "detail": detail},
     )
+
+
+def _safe_upload_filename(filename: str, fallback_stem: str = "document") -> str:
+    suffix = Path(filename).suffix.lower()
+    sanitized = SAFE_FILENAME.sub("-", Path(filename).name).strip("-_")
+    if not sanitized or sanitized.lower() == suffix:
+        sanitized = f"{fallback_stem}{suffix}"
+    sanitized_suffix = Path(sanitized).suffix.lower()
+    stem = Path(sanitized).stem.strip("._-") or fallback_stem
+    byte_budget = max(1, MAX_FILENAME_BYTES - len(sanitized_suffix.encode("utf-8")))
+    stem_bytes = stem.encode("utf-8")[:byte_budget]
+    while stem_bytes:
+        try:
+            stem = stem_bytes.decode("utf-8")
+            break
+        except UnicodeDecodeError:
+            stem_bytes = stem_bytes[:-1]
+    return f"{stem or fallback_stem}{sanitized_suffix}"
+
+
+def _required_text(value: str, label: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise HTTPException(status_code=422, detail=f"{label}不能为空")
+    return normalized
+
+
+def _delete_upload(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("Could not delete superseded upload %s", path, exc_info=True)
+
+
+async def _idempotent_replay(
+    session: AsyncSession,
+    response: Response,
+    idempotency_key: str,
+    request_hash: str,
+) -> IngestionResponse | None:
+    replay = await session.scalar(
+        select(IngestionRequest).where(IngestionRequest.idempotency_key == idempotency_key)
+    )
+    if not replay:
+        return None
+    if replay.request_hash != request_hash:
+        raise _ingestion_error(
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            "相同 Idempotency-Key 已用于不同的请求内容",
+        )
+    response.status_code = replay.response_status
+    return IngestionResponse.model_validate(replay.response_body)
 
 
 async def require_ingestion_api_key(
@@ -179,16 +237,22 @@ async def ready(session: AsyncSession = Depends(get_session)) -> dict[str, str]:
     return {"status": "ready"}
 
 
-@router.get("/api/v1/documents", response_model=list[DocumentRead])
-async def list_documents(session: AsyncSession = Depends(get_session)) -> list[DocumentRead]:
+@router.get("/api/v1/documents", response_model=DocumentPage)
+async def list_documents(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    session: AsyncSession = Depends(get_session),
+) -> DocumentPage:
+    total = await session.scalar(select(func.count()).select_from(Document)) or 0
     stmt = (
         select(Document)
         .options(selectinload(Document.source))
         .order_by(Document.created_at.desc())
-        .limit(100)
+        .offset(offset)
+        .limit(limit)
     )
     documents = (await session.scalars(stmt)).all()
-    return [
+    items = [
         DocumentRead(
             id=item.id,
             title=item.title,
@@ -204,6 +268,7 @@ async def list_documents(session: AsyncSession = Depends(get_session)) -> list[D
         )
         for item in documents
     ]
+    return DocumentPage(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.get("/api/v1/stats")
@@ -241,6 +306,9 @@ async def upload_document(
     session: AsyncSession = Depends(get_session),
 ) -> DocumentCreated:
     settings: Settings = request.app.state.settings
+    title = _required_text(title, "标题")
+    platform = _required_text(platform, "来源平台")
+    language = _required_text(language, "语言")
     content, filename, media_type = await _read_material(
         file, text_content, title, settings.max_upload_mb
     )
@@ -252,16 +320,13 @@ async def upload_document(
         raise HTTPException(status_code=409, detail=f"相同内容已存在：{duplicate.title}")
 
     document_id = uuid.uuid4()
-    suffix = Path(filename).suffix.lower()
-    safe_name = SAFE_FILENAME.sub("-", Path(filename).name).strip("-_")
-    if not safe_name or safe_name.lower() in ALLOWED_SUFFIXES:
-        safe_name = f"document{suffix}"
-    relative_path = f"{document_id}/{safe_name or f'document{suffix}'}"
+    safe_name = _safe_upload_filename(filename, "document")
+    relative_path = f"{document_id}/{safe_name}"
     destination = settings.upload_dir / relative_path
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(content)
     source = Source(
-        platform=platform.strip(),
+        platform=platform,
         original_url=original_url or None,
         author=author or None,
         published_at=published_at,
@@ -270,9 +335,9 @@ async def upload_document(
     document = Document(
         id=document_id,
         source=source,
-        title=title.strip(),
+        title=title,
         language=language,
-        filename=filename,
+        filename=safe_name,
         media_type=media_type,
         storage_path=relative_path,
         sha256=digest,
@@ -388,18 +453,9 @@ async def ingest_ai_markdown(
     ).encode("utf-8")
     request_hash = sha256_bytes(content + b"\0" + canonical_metadata)
 
-    replay = await session.scalar(
-        select(IngestionRequest).where(IngestionRequest.idempotency_key == idempotency_key)
-    )
+    replay = await _idempotent_replay(session, response, idempotency_key, request_hash)
     if replay:
-        if replay.request_hash != request_hash:
-            raise _ingestion_error(
-                409,
-                "IDEMPOTENCY_CONFLICT",
-                "相同 Idempotency-Key 已用于不同的请求内容",
-            )
-        response.status_code = replay.response_status
-        return IngestionResponse.model_validate(replay.response_body)
+        return replay
 
     existing = await session.scalar(
         select(Document)
@@ -408,7 +464,11 @@ async def ingest_ai_markdown(
             Document.external_id == metadata.external_id,
         )
         .options(selectinload(Document.source))
+        .with_for_update()
     )
+    replay = await _idempotent_replay(session, response, idempotency_key, request_hash)
+    if replay:
+        return replay
     active_job = None
     if existing:
         active_job = await session.scalar(
@@ -442,7 +502,18 @@ async def ingest_ai_markdown(
                 response_body=result.model_dump(mode="json"),
             )
         )
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            replay = await _idempotent_replay(session, response, idempotency_key, request_hash)
+            if replay:
+                return replay
+            raise _ingestion_error(
+                409,
+                "INGESTION_CONFLICT",
+                "外部文档标识或 Idempotency-Key 已存在",
+            ) from exc
         response.status_code = status_code
         return result
 
@@ -462,27 +533,27 @@ async def ingest_ai_markdown(
         )
 
     document_id = existing.id if existing else uuid.uuid4()
-    safe_name = SAFE_FILENAME.sub("-", Path(file.filename or "").name).strip("-_")
-    if not safe_name or safe_name.lower() == ".md":
-        safe_name = f"document-{digest[:12]}.md"
-    relative_path = f"{document_id}/{digest[:16]}-{safe_name}"
+    request_id = uuid.uuid4()
+    safe_name = _safe_upload_filename(file.filename or ".md", f"document-{digest[:12]}")
+    relative_path = f"{document_id}/{digest[:16]}-{request_id.hex[:12]}-{safe_name}"
     destination = settings.upload_dir / relative_path
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(content)
+    previous_storage_path = existing.storage_path if existing else None
 
     try:
         if existing:
             source = existing.source
-            source.platform = metadata.source.platform.strip()
+            source.platform = metadata.source.platform
             source.original_url = metadata.source.original_url
             source.author = metadata.source.author
             source.published_at = metadata.source.published_at
             source.copyright_note = metadata.source.copyright_note
 
             document = existing
-            document.title = metadata.document.title.strip()
+            document.title = metadata.document.title
             document.language = metadata.document.language
-            document.filename = file.filename or safe_name
+            document.filename = safe_name
             document.media_type = "text/markdown"
             document.storage_path = relative_path
             document.sha256 = digest
@@ -496,7 +567,7 @@ async def ingest_ai_markdown(
             operation = "updated"
         else:
             source = Source(
-                platform=metadata.source.platform.strip(),
+                platform=metadata.source.platform,
                 original_url=metadata.source.original_url,
                 author=metadata.source.author,
                 published_at=metadata.source.published_at,
@@ -505,9 +576,9 @@ async def ingest_ai_markdown(
             document = Document(
                 id=document_id,
                 source=source,
-                title=metadata.document.title.strip(),
+                title=metadata.document.title,
                 language=metadata.document.language,
-                filename=file.filename or safe_name,
+                filename=safe_name,
                 media_type="text/markdown",
                 storage_path=relative_path,
                 sha256=digest,
@@ -551,10 +622,15 @@ async def ingest_ai_markdown(
             )
         )
         await session.commit()
+        if previous_storage_path and previous_storage_path != relative_path:
+            _delete_upload(settings.upload_dir / previous_storage_path)
         return result
     except IntegrityError as exc:
         await session.rollback()
-        destination.unlink(missing_ok=True)
+        _delete_upload(destination)
+        replay = await _idempotent_replay(session, response, idempotency_key, request_hash)
+        if replay:
+            return replay
         raise _ingestion_error(
             409,
             "INGESTION_CONFLICT",
@@ -562,7 +638,7 @@ async def ingest_ai_markdown(
         ) from exc
     except Exception:
         await session.rollback()
-        destination.unlink(missing_ok=True)
+        _delete_upload(destination)
         raise
 
 

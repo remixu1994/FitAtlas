@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     def llm_configured(self) -> bool:
         return bool(self.llm_base_url and self.llm_model)
 
+    @property
+    def alembic_database_url(self) -> str:
+        return self.database_url.replace("%", "%%")
+
 
 @lru_cache
 def get_settings() -> Settings:

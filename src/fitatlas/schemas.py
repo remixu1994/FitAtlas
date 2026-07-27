@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
 class IngestionProducer(StrictModel):
@@ -109,6 +109,13 @@ class DocumentRead(BaseModel):
     status: str
     tags: list[str]
     created_at: datetime
+
+
+class DocumentPage(BaseModel):
+    items: list[DocumentRead]
+    total: int
+    limit: int
+    offset: int
 
 
 class SearchRequest(BaseModel):
