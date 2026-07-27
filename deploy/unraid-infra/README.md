@@ -45,9 +45,9 @@ docker exec fitatlas-postgres psql -U fitatlas -d fitatlas \
 ```dotenv
 FITATLAS_DATABASE_URL=postgresql+asyncpg://fitatlas:你的密码@192.168.1.10:5432/fitatlas
 FITATLAS_UPLOAD_DIR=./data/uploads
-FITATLAS_EMBEDDING_PROVIDER=local
+FITATLAS_EMBEDDING_PROVIDER=tei
 FITATLAS_EMBEDDING_MODEL=BAAI/bge-m3
-FITATLAS_EMBEDDING_DEVICE=cpu
+FITATLAS_EMBEDDING_BASE_URL=http://192.168.1.10:8088
 FITATLAS_BACKGROUND_WORKER=true
 ```
 
@@ -94,4 +94,5 @@ docker exec fitatlas-postgres sh -c 'ls -lh /backups/*.dump'
 
 ## 后续服务
 
-当前不要在 Unraid 增加 Qdrant、Redis、Ollama 或单独的 Embedding 容器。100–1000 篇语料阶段，PostgreSQL + pgvector 已足够。只有实际评测或性能数据证明需要时再增加服务。
+当前基础设施为 PostgreSQL + pgvector 和独立 TEI；不要额外增加 Qdrant、Redis 或
+Ollama。100–1000 篇语料阶段已经足够，只有实际评测或性能数据证明需要时再增加服务。

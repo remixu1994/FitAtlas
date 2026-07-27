@@ -39,12 +39,9 @@ GitHub Actions 发布镜像不需要这个 PAT，它使用仓库自动生成的 
 
 ```bash
 mkdir -p /mnt/user/appdata/fitatlas/uploads
-mkdir -p /mnt/user/appdata/fitatlas/model-cache
 chown -R 10001:10001 /mnt/user/appdata/fitatlas/uploads
-chown -R 10001:10001 /mnt/user/appdata/fitatlas/model-cache
 ```
 
-使用远程 TEI 时通常不会写入模型缓存，但保留目录可方便以后切换本地 Embedding。
 GHCR 镜像默认以 UID/GID `10001:10001` 运行；上面的 ownership 设置确保 bind mount
 不会覆盖镜像内权限后导致上传失败。
 
@@ -62,7 +59,6 @@ GHCR 镜像默认以 UID/GID `10001:10001` 运行；上面的 ownership 设置�
 | Container Port | `8000` |
 | Host Port | `8000` |
 | Path | `/mnt/user/appdata/fitatlas/uploads` → `/data/uploads`，Read/Write |
-| Path（可选） | `/mnt/user/appdata/fitatlas/model-cache` → `/models/huggingface`，Read/Write |
 
 如果 8000 已占用，可以只把 Host Port 改为其他端口，例如 `8001`，Container Port
 仍保持 `8000`。
@@ -87,6 +83,9 @@ FITATLAS_EMBEDDING_TIMEOUT_SECONDS=120
 
 FITATLAS_INGESTION_API_KEY=单独生成的长随机密钥
 ```
+
+API 镜像仅包含 TEI 客户端，不包含 sentence-transformers、PyTorch、BGE-M3 权重或本地
+Embedding 推理能力；模型缓存只需要挂载到独立的 TEI 容器。
 
 可选的 LLM 配置：
 

@@ -12,12 +12,15 @@ def test_initial_migration_is_frozen_from_live_orm_metadata() -> None:
     assert 'op.create_table(\n        "ingestion_jobs"' in migration
 
 
-def test_compose_uses_writable_named_volumes_for_runtime_data() -> None:
+def test_api_image_is_tei_only_and_upload_volume_is_writable() -> None:
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
     assert "fitatlas-uploads:/data/uploads" in compose
-    assert "fitatlas-model-cache:/models/huggingface" in compose
+    assert "/models/huggingface" not in compose
+    assert "/models/huggingface" not in dockerfile
+    assert "sentence-transformers" not in pyproject
     assert "./data/uploads:/data/uploads" not in compose
     assert "ARG FITATLAS_UID=10001" in dockerfile
     assert "ARG FITATLAS_GID=10001" in dockerfile

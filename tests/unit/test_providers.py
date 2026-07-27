@@ -7,7 +7,6 @@ import pytest
 from fitatlas.config import Settings
 from fitatlas.services.providers import (
     EmbeddingProviderError,
-    LocalBgeM3Provider,
     TeiEmbeddingProvider,
     create_embedding_provider,
     normalize_and_validate_embeddings,
@@ -107,10 +106,8 @@ async def test_tei_provider_reports_http_error() -> None:
 
 @pytest.mark.asyncio
 async def test_embedding_providers_accept_empty_input() -> None:
-    local = LocalBgeM3Provider("BAAI/bge-m3")
     tei = TeiEmbeddingProvider("http://tei:80", "BAAI/bge-m3")
 
-    assert await local.embed([]) == []
     assert await tei.embed([]) == []
 
 
@@ -138,4 +135,11 @@ def test_factory_rejects_unknown_provider() -> None:
     settings = Settings(_env_file=None, embedding_provider="unknown")
 
     with pytest.raises(ValueError, match="不支持"):
+        create_embedding_provider(settings)
+
+
+def test_factory_rejects_removed_local_provider() -> None:
+    settings = Settings(_env_file=None, embedding_provider="local")
+
+    with pytest.raises(ValueError, match="当前镜像仅支持 tei"):
         create_embedding_provider(settings)

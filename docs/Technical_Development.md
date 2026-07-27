@@ -59,14 +59,13 @@ npm run build
 |---|---|---|
 | `DATABASE_URL` | 本地 PostgreSQL URL | asyncpg 连接串 |
 | `UPLOAD_DIR` | `data/uploads` | 原始素材目录 |
-| `EMBEDDING_PROVIDER` | `local` | `local` 或 Hugging Face `tei` |
+| `EMBEDDING_PROVIDER` | `tei` | 当前镜像固定使用 Hugging Face TEI |
 | `EMBEDDING_MODEL` | `BAAI/bge-m3` | 1024 维模型 |
-| `EMBEDDING_DEVICE` | `cpu` | sentence-transformers 设备 |
 | `EMBEDDING_BASE_URL` | 空 | TEI 根地址，例如 `http://nas:8088` |
 | `EMBEDDING_API_KEY` | 空 | TEI 启用 API Key 时填写 |
 | `EMBEDDING_TIMEOUT_SECONDS` | 120 | 单次 TEI HTTP 请求超时 |
 | `EMBEDDING_DIMENSIONS` | 1024 | Provider 响应必须匹配的维度 |
-| `EMBEDDING_BATCH_SIZE` | 8 | 本地编码或 TEI 请求的批大小，最大 32 |
+| `EMBEDDING_BATCH_SIZE` | 8 | TEI 请求的批大小，最大 32 |
 | `LLM_BASE_URL/MODEL/API_KEY` | 空 | OpenAI-compatible Chat API |
 | `INGESTION_API_KEY` | 空 | AI Markdown 入库接口的 Bearer Key；未配置时接口不可用 |
 | `VECTOR_CANDIDATES` | 20 | 向量候选数量 |
@@ -397,14 +396,12 @@ POST /api/v1/reindex
 
 实现必须返回与数据库维度一致的 `list[list[float]]`，并暴露稳定的 `model_name`。文档与查询必须使用同一模型和归一化策略。
 
-当前有两种实现：
-
-- `LocalBgeM3Provider` 在 FastAPI 进程内懒加载 sentence-transformers 模型。
-- `TeiEmbeddingProvider` 调用 Hugging Face Text Embeddings Inference 的 `POST /embed`，
+当前生产实现为 `TeiEmbeddingProvider`，它调用 Hugging Face Text Embeddings Inference
+的 `POST /embed`，
   请求体为 `{"inputs": ["..."]}`。它按配置拆批，并校验数量、维度、有限数值和非零范数，
   最后统一执行 L2 归一化。
 
-选择远程服务时只改变 Provider，入库 Worker、检索、前端和数据库契约不变。TEI 的模型、revision、
+API 镜像不包含 sentence-transformers、PyTorch 或模型权重。TEI 的模型、revision、
 pooling 与 FitAtlas 的 `EMBEDDING_MODEL` 应作为一个版本整体记录；改变其中任何一项都要重建已有
 文档索引。
 

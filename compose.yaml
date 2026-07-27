@@ -30,7 +30,6 @@ services:
       - "${FITATLAS_BIND_ADDRESS:-0.0.0.0}:${FITATLAS_PORT:-8000}:8000"
     volumes:
       - fitatlas-uploads:/data/uploads
-      - fitatlas-model-cache:/models/huggingface
     depends_on:
       db:
         condition: service_healthy
@@ -47,4 +46,3 @@ networks:
 
 volumes:
   fitatlas-uploads:
-  fitatlas-model-cache:
