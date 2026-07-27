@@ -13,14 +13,14 @@ Embedding 子系统负责把素材片段和用户查询映射到同一个向量�
 
 | 项目 | 当前实现 |
 |---|---|
-| Provider | 本地 `LocalBgeM3Provider` 或远程 `TeiEmbeddingProvider` |
+| Provider | 远程 `TeiEmbeddingProvider` |
 | 模型 | `BAAI/bge-m3` |
 | 输出维度 | 1024 |
 | 相似度 | 归一化向量 + cosine distance |
-| 推理设备 | 本地 CPU 默认，或 NAS 上的 TEI |
+| 推理设备 | 由 NAS 上的独立 TEI 管理 |
 | 批大小 | 8 |
-| 并发 | 本地 Provider 串行执行；TEI 由服务端调度 |
-| 模型加载 | 本地首次调用时懒加载；TEI 由远程服务管理 |
+| 并发 | TEI 由服务端调度 |
+| 模型加载 | 由远程 TEI 服务管理 |
 | 调度 | FastAPI 进程内的异步 Ingestion Worker |
 | 向量存储 | PostgreSQL 17 + pgvector `vector(1024)` |
 | 向量索引 | HNSW，`vector_cosine_ops` |
@@ -43,9 +43,8 @@ flowchart LR
     API --> FS[("原始素材")]
     API --> DB[("PostgreSQL")]
     DB --> W["Ingestion Worker"]
-    W --> P["LocalBgeM3Provider"]
-    P --> HF[("Hugging Face 模型缓存")]
-    P --> CPU["CPU 推理"]
+    W --> P["TeiEmbeddingProvider"]
+    P -->|"HTTP POST /embed"| TEI["独立 TEI / BGE-M3"]
     W --> V[("pgvector + 全文索引")]
 
     Q["用户问题"] --> R["RetrievalService"]
@@ -72,12 +71,8 @@ flowchart TD
     G --> H["提取并清洗文本"]
     H --> I["按 400 tokens / 60 overlap 分块"]
     I --> J["进入 embedding 阶段"]
-    J --> K{"模型已在内存?"}
-    K -->|"否"| L["检查或下载模型缓存"]
-    L --> M["从磁盘加载 BGE-M3"]
-    K -->|"是"| N["批量编码片段"]
-    M --> N
-    N --> O["归一化 1024 维向量"]
+    J --> N["分批请求 TEI /embed"]
+    N --> O["校验并归一化 1024 维向量"]
     O --> P["删除该文档旧 chunks"]
     P --> Q["写入 chunk、向量和 search_text"]
     Q --> R["更新 HNSW / GIN 索引"]
@@ -113,32 +108,14 @@ Worker 每秒检查一次队列，使用 `FOR UPDATE SKIP LOCKED` 领取最早�
 
 ### 4.5 向量生成
 
-`FITATLAS_EMBEDDING_PROVIDER=local` 时，Provider 首次执行 `_load()` 并在应用进程内推理。
-
-Provider 首次执行 `_load()` 时调用：
-
-```python
-SentenceTransformer(model_name, device=device)
-```
-
-如果本机没有完整缓存，这一步会先下载模型。随后 `_encode()` 使用：
-
-```python
-model.encode(
-    texts,
-    normalize_embeddings=True,
-    show_progress_bar=False,
-    batch_size=8,
-)
-```
-
-同步的模型加载和 CPU 推理通过 `anyio.to_thread.run_sync` 放到工作线程，避免阻塞 FastAPI 事件循环。Provider 外层使用 `asyncio.Lock`，确保同一进程内只有一个 Embedding 调用进入模型；入库与查询会共享这把锁。
-
-`FITATLAS_EMBEDDING_PROVIDER=tei` 时，应用把文本按
+应用把文本按
 `FITATLAS_EMBEDDING_BATCH_SIZE` 拆批，调用 `${FITATLAS_EMBEDDING_BASE_URL}/embed`。
 远程响应必须与输入数量一致，每条向量必须是配置的 1024 维、仅含有限数值且范数非零。
 Provider 会再次进行 L2 归一化，因此不依赖 TEI 是否已经归一化输出。连接失败、HTTP 错误或
 响应契约错误都会让当前入库任务失败，不会发布半成品 chunks。
+
+FitAtlas API 镜像不包含 sentence-transformers、PyTorch 或 BGE-M3 权重。模型下载、
+加载、缓存和推理由独立 TEI 容器负责。
 
 ### 4.6 索引写入
 
@@ -165,72 +142,37 @@ stateDiagram-v2
     indexing --> published: 数据库提交成功
     extracting --> failed: 提取异常
     chunking --> failed: 无有效片段
-    embedding --> failed: 下载、加载或推理异常
+    embedding --> failed: TEI 连接、响应或推理异常
     indexing --> failed: 数据库异常
     extracting --> queued: 进程重启恢复
     embedding --> queued: 进程重启恢复
     indexing --> queued: 进程重启恢复
 ```
 
-当前 `embedding` 状态覆盖三个内部步骤：下载模型、加载模型和计算向量。任务表没有阶段进度、心跳或阶段开始时间，因此第一次冷启动时容易被误判为卡死。
+当前 `embedding` 状态覆盖等待 TEI 和向量校验。任务表没有批次进度、心跳或阶段开始时间，
+因此远程请求较慢时仍可能被误判为卡死。
 
-## 6. 冷启动与热路径
+## 6. TEI 调用路径
 
 ```mermaid
 sequenceDiagram
     participant W as Worker
     participant P as Provider
-    participant C as 模型缓存
-    participant M as BGE-M3
+    participant T as TEI / BGE-M3
     participant D as PostgreSQL
 
     W->>P: embed(chunks)
-    P->>P: 获取进程内异步锁
-    alt 第一次调用且无缓存
-        P->>C: 下载约 2.29 GB 文件
-        C-->>P: 返回完整模型快照
-        P->>M: 从磁盘加载权重到内存
-    else 进程重启但已有缓存
-        C-->>P: 读取本地模型快照
-        P->>M: 重新加载权重到内存
-    else 同一进程的后续调用
-        P->>M: 复用内存中的模型
+    loop 每批最多 EMBEDDING_BATCH_SIZE 条
+        P->>T: POST /embed {"inputs": [...]}
+        T-->>P: list[list[float]]
     end
-    M-->>P: 归一化向量
+    P->>P: 校验数量、维度和数值并 L2 归一化
     P-->>W: list[list[float]]
     W->>D: 写入 chunks 并发布文档
 ```
 
-三种运行状态的预期差异：
-
-| 状态 | 网络下载 | 模型加载 | 典型表现 |
-|---|---|---|---|
-| 冷启动、无缓存 | 有 | 有 | 最慢，状态长时间停留在 `embedding` |
-| 进程重启、有缓存 | 无 | 有 | 数秒到几十秒，取决于磁盘、CPU 和内存 |
-| 同一进程热调用 | 无 | 无 | 主要耗时来自分块数量和 CPU 推理 |
-
-### 6.1 首次任务实测基线
-
-2026-07-22 在 Windows CPU 开发环境导入一份 469 B 文本，得到 1 个 chunk：
-
-| 指标 | 实测 |
-|---|---:|
-| 创建任务到 Worker 开始 | 3.9 秒 |
-| Worker 开始到发布 | 120.3 秒 |
-| 端到端 | 124.1 秒 |
-| BGE-M3 缓存总量 | 约 2.29 GB |
-| 最大权重文件 | 约 2.27 GB |
-| 发布前最后一个缓存文件完成时间 | 距发布约 6 秒 |
-
-日志显示 Hugging Face 因未安装 `hf_xet` 而退回普通 HTTP 下载；Windows 未启用缓存符号链接。这次耗时主要是一次性下载和加载，单个片段的实际向量计算不是瓶颈。
-
-本地开发当前使用 Hugging Face 默认缓存：
-
-```text
-C:\Users\<user>\.cache\huggingface\hub\models--BAAI--bge-m3
-```
-
-生产镜像设置 `HF_HOME=/models/huggingface`，Compose 将其挂载为持久化模型缓存。若希望 Windows 本地也使用项目缓存，应新增明确的缓存配置并通过 `SentenceTransformer(..., cache_folder=...)` 传入，而不是只在 `.env` 中放一个未被代码读取的变量。
+TEI 的冷启动、模型缓存和 CPU/GPU 资源属于独立基础设施。FitAtlas 只记录 HTTP 调用耗时，
+并通过 `FITATLAS_EMBEDDING_TIMEOUT_SECONDS` 限制单次请求等待时间。
 
 ## 7. 查询侧 Embedding
 
@@ -246,11 +188,12 @@ flowchart TD
     G --> H["Top 8 引用片段"]
 ```
 
-查询向量与文档向量复用同一个 Provider 和内存模型。查询前先检查是否存在已发布 chunk；空知识库不会触发模型加载。
+查询向量与文档向量复用同一个 TEI Provider 和模型配置。查询前先检查是否存在已发布
+chunk；空知识库不会发起 TEI 请求。
 
 向量检索按 cosine distance 排序，并通过 `FITATLAS_MIN_VECTOR_SIMILARITY` 过滤低相似度结果。关键词检索使用 PostgreSQL `simple` 配置，两个候选集合按排名执行 RRF，避免直接混合不同量纲的原始分数。
 
-由于查询与入库共享 Provider 锁，长时间的批量入库 Embedding 会让查询等待。当前单实例和小语料规模可以接受；扩大并发前必须通过指标验证。
+查询与入库都会请求 TEI；并发与排队由 TEI 服务端控制，扩大批量和并发前必须通过指标验证。
 
 ## 8. 数据契约与版本约束
 
@@ -281,20 +224,18 @@ async def embed(texts: Sequence[str]) -> list[list[float]]
 
 ## 9. 并发、内存与部署
 
-- `_model` 是进程内单例，不是主机级单例。
-- `_lock` 只约束当前进程；启动多个 Uvicorn Worker 会各自加载一份约 2 GB 级模型。
 - 当前应用内 Worker 也是进程内实例，多进程部署会产生多个任务消费者。
-- 数据库的 `SKIP LOCKED` 能避免同一任务被重复领取，但不能避免多份模型占用内存。
-- CPU 推理运行在线程池中，API 仍能响应健康检查和任务轮询。
-- 第一版应保持单 Uvicorn Worker；需要水平扩容时，应拆分独立 Ingestion Worker 或独立 Embedding 服务。
+- 数据库的 `SKIP LOCKED` 能避免同一任务被重复领取。
+- 多个 API 实例会共同增加 TEI 请求并发，应同时配置 TEI 的队列和并发上限。
+- 第一版保持单 Uvicorn Worker；需要水平扩容时，应优先拆分独立 Ingestion Worker。
 
 ## 10. 失败处理与恢复
 
 | 故障 | 当前行为 | 风险 |
 |---|---|---|
-| 模型下载失败 | Worker 捕获异常，任务和文档标记 `failed` | 错误只在任务详情中显示 |
-| 模型加载失败 | 同上 | 可能是内存不足或缓存损坏 |
-| 推理失败 | 同上 | 没有单独的批次重试 |
+| TEI 无法连接 | Worker 捕获异常，任务和文档标记 `failed` | 错误只在任务详情中显示 |
+| TEI HTTP 错误 | 同上 | 可能是模型未就绪、资源不足或请求超时 |
+| TEI 响应契约错误 | 同上 | 不会写入维度错误或无效向量 |
 | 进程终止 | 下次启动把 `running` 任务恢复为 `queued` | 无法知道上次精确中断点 |
 | 数据库写入失败 | 事务回滚，文档不发布 | 需要查看日志和任务错误 |
 | Embedding 长时间无响应 | 状态持续显示 `embedding` | 当前没有超时或 heartbeat |
@@ -310,8 +251,6 @@ queued
 extracting
 chunking
 waiting_for_embedding
-downloading_model
-loading_model
 embedding 3/24
 indexing
 published
@@ -325,35 +264,32 @@ failed
 | `progress_current` / `progress_total` | 显示片段或批次进度 |
 | `stage_started_at` | 计算各阶段耗时 |
 | `heartbeat_at` | 判断 Worker 是否仍在工作 |
-| `model_downloaded_bytes` / `model_total_bytes` | 显示首次下载进度 |
 | `worker_id` | 定位处理任务的实例 |
 
 同时记录以下指标：
 
-- 模型下载、加载和首次推理耗时。
+- TEI 请求次数、等待和响应耗时。
 - 每批片段数量、字符数和 token 数。
 - 每批 encode 延迟和 chunks/second。
-- Provider 锁等待时间。
 - 查询向量生成 P50/P95。
 - Worker 队列长度和最老任务等待时间。
-- 进程常驻内存与模型缓存体积。
+- API 进程常驻内存与 TEI 服务资源占用。
 
 ## 12. 演进路线
 
-### P0：改善首次使用体验
+### P0：改善 TEI 使用体验
 
-1. 支持显式模型缓存目录。
-2. 增加启动后后台预热或管理员手动预热命令。
-3. 拆分下载、加载和 Embedding 状态。
-4. 增加 heartbeat 和合理的任务超时。
-5. 前端展示“首次下载约 2.3 GB”的说明。
+1. 增加 TEI readiness 检查和管理员手动预热命令。
+2. 按批次显示 Embedding 进度。
+3. 增加 heartbeat 和合理的任务超时。
+4. 在前端区分 TEI 不可用、超时与响应契约错误。
 
 ### P1：提升吞吐和可观测性
 
 1. 按 batch 记录进度和耗时。
 2. 对前端轮询使用退避策略。
-3. 增加模型加载状态与 Worker 指标端点。
-4. 根据 CPU、GPU 和内存基线调整 batch size。
+3. 增加 TEI 调用与 Worker 指标端点。
+4. 根据 TEI CPU、GPU 和内存基线调整 batch size。
 
 ### P2：Provider 扩展
 
@@ -365,9 +301,9 @@ failed
 
 ## 13. 验收标准
 
-- 冷启动时能区分下载、加载和计算，不再只显示 `embedding`。
+- TEI 不可用、超时和响应错误能够被区分。
 - 热路径导入的每阶段耗时可查询。
 - 同一模型下，文档向量和查询向量维度、归一化策略一致。
 - 进程重启后任务可恢复，已发布文档不会出现半写入 chunks。
 - 模型升级流程包含数据库维度检查、全量 reindex 和检索评测。
-- 单实例峰值内存、缓存体积和查询 P95 有可重复的基线记录。
+- API 峰值内存、TEI 资源占用和查询 P95 有可重复的基线记录。

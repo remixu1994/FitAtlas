@@ -12,11 +12,10 @@ ARG FITATLAS_UID=10001
 ARG FITATLAS_GID=10001
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    HF_HOME=/models/huggingface
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends curl libgomp1 \
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml README.md ./
 COPY src ./src
@@ -27,8 +26,8 @@ COPY migrations ./migrations
 
 RUN addgroup --system --gid "${FITATLAS_GID}" fitatlas \
     && adduser --system --uid "${FITATLAS_UID}" --ingroup fitatlas fitatlas \
-    && mkdir -p /data/uploads /models/huggingface \
-    && chown -R fitatlas:fitatlas /app /data /models
+    && mkdir -p /data/uploads \
+    && chown -R fitatlas:fitatlas /app /data
 USER fitatlas
 
 EXPOSE 8000

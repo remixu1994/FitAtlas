@@ -1,10 +1,8 @@
-import asyncio
 import json
 import math
 from collections.abc import AsyncIterator, Sequence
 from typing import Protocol
 
-import anyio
 import httpx
 
 from fitatlas.config import Settings
@@ -62,52 +60,6 @@ def normalize_and_validate_embeddings(
             raise EmbeddingProviderError(f"第 {index + 1} 个向量范数为零")
         normalized.append([value / norm for value in values])
     return normalized
-
-
-class LocalBgeM3Provider:
-    def __init__(
-        self,
-        model_name: str,
-        device: str = "cpu",
-        dimensions: int = 1024,
-        batch_size: int = 8,
-    ) -> None:
-        self._model_name = model_name
-        self._device = device
-        self._dimensions = dimensions
-        self._batch_size = batch_size
-        self._model = None
-        self._lock = asyncio.Lock()
-
-    @property
-    def model_name(self) -> str:
-        return self._model_name
-
-    def _load(self):
-        if self._model is None:
-            from sentence_transformers import SentenceTransformer
-
-            self._model = SentenceTransformer(self._model_name, device=self._device)
-        return self._model
-
-    def _encode(self, texts: Sequence[str]) -> list[list[float]]:
-        vectors = self._load().encode(
-            list(texts),
-            normalize_embeddings=True,
-            show_progress_bar=False,
-            batch_size=self._batch_size,
-        )
-        return normalize_and_validate_embeddings(
-            vectors.tolist(),
-            expected_count=len(texts),
-            dimensions=self._dimensions,
-        )
-
-    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        if not texts:
-            return []
-        async with self._lock:
-            return await anyio.to_thread.run_sync(self._encode, texts)
 
 
 class TeiEmbeddingProvider:
@@ -217,12 +169,6 @@ def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
         "dimensions": settings.embedding_dimensions,
         "batch_size": settings.embedding_batch_size,
     }
-    if provider == "local":
-        return LocalBgeM3Provider(
-            settings.embedding_model,
-            settings.embedding_device,
-            **common,
-        )
     if provider == "tei":
         if not settings.embedding_base_url:
             raise ValueError("使用 TEI Provider 时必须配置 FITATLAS_EMBEDDING_BASE_URL")
@@ -233,4 +179,6 @@ def create_embedding_provider(settings: Settings) -> EmbeddingProvider:
             api_key=settings.embedding_api_key,
             **common,
         )
-    raise ValueError(f"不支持的 Embedding Provider: {settings.embedding_provider}")
+    raise ValueError(
+        f"不支持的 Embedding Provider: {settings.embedding_provider}；当前镜像仅支持 tei"
+    )

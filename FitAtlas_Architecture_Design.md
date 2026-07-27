@@ -42,7 +42,7 @@ flowchart LR
     WEB --> API["FastAPI 应用"]
     API --> DB[("PostgreSQL + pgvector")]
     API --> FS[("原始素材目录")]
-    API --> EMB["本地 BGE-M3"]
+    API -->|"HTTP /embed"| EMB["独立 TEI / BGE-M3"]
     API -->|"OpenAI-compatible，可选"| LLM["云端或本地 LLM"]
 ```
 
@@ -141,10 +141,8 @@ flowchart TB
       PG["pgvector PostgreSQL :5432"]
     end
     UP[("uploads share")]
-    MC[("model-cache share")]
     PD[("postgres share")]
     APP --- UP
-    APP --- MC
     PG --- PD
   end
   LAN["可信局域网"] --> APP
@@ -156,7 +154,7 @@ flowchart TB
 - `.env` 保存数据库密码与 LLM Key，不提交 Git。
 - Web 第一版没有认证，必须限制在可信局域网；公网访问前必须增加 TLS、认证和速率限制。
 - 上传限制扩展名与大小，并使用服务端生成目录，避免路径穿越。
-- 三类数据卷分开备份：数据库、原始素材、模型缓存；模型缓存可重建，不是关键备份。
+- 数据库与原始素材分开备份；TEI 模型缓存由独立容器管理，可重建，不是关键备份。
 - 来源内容只用于获得授权或个人学习场景，不实现绕过登录、反爬和访问控制。
 
 ## 8. 可观测性、验收与演进
@@ -171,7 +169,7 @@ flowchart TB
 
 | 风险 | 当前控制 |
 |---|---|
-| NAS CPU 首次下载/推理较慢 | 持久化模型缓存，串行任务，支持在性能更好的机器预下载 |
+| TEI 首次下载/推理较慢 | 在 TEI 容器持久化模型缓存，并在批量导入前预热 |
 | 来源质量不一致 | 保存出处与版权备注，回答展示引用，不自动采集 |
 | 检索到但回答仍幻觉 | 低温度、证据限定提示词、无证据拒答、引用快照 |
 | 健身问题可能涉及医疗 | 关键词触发安全提示，禁止把回答表述为诊断 |

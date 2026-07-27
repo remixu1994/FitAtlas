@@ -13,9 +13,8 @@ class Settings(BaseSettings):
     env: str = "development"
     database_url: str = "postgresql+asyncpg://fitatlas:fitatlas@localhost:5432/fitatlas"
     upload_dir: Path = Path("data/uploads")
-    embedding_provider: str = "local"
+    embedding_provider: str = "tei"
     embedding_model: str = "BAAI/bge-m3"
-    embedding_device: str = "cpu"
     embedding_base_url: str | None = None
     embedding_api_key: str | None = None
     embedding_timeout_seconds: float = Field(default=120, ge=1, le=600)

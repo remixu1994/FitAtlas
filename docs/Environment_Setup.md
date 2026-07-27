@@ -39,7 +39,7 @@ Python 必须是 3.12.x。Node.js 只参与前端开发和镜像构建，Unraid 
 - 开启 Docker 服务和 Compose Manager 插件，或在终端使用 Docker Compose plugin。
 - 建议为 FitAtlas 创建 `/mnt/user/appdata/fitatlas/`，至少预留 20 GB。
 - NAS 时间与时区应正确；建议固定局域网地址。
-- 默认 CPU 推理，首次向量化可能较慢。不要把模型缓存放在临时目录。
+- Embedding 由 NAS 上的独立 TEI 服务提供；模型缓存只需要持久化在 TEI 容器。
 
 ## 2. Windows 五分钟启动
 
@@ -146,7 +146,6 @@ FITATLAS_VECTOR_CANDIDATES=20
 FITATLAS_KEYWORD_CANDIDATES=20
 FITATLAS_CONTEXT_LIMIT=8
 FITATLAS_MIN_VECTOR_SIMILARITY=0.40
-FITATLAS_EMBEDDING_DEVICE=cpu
 ```
 
 修改 `FITATLAS_EMBEDDING_MODEL` 后必须对已有文档重新索引；不同维度的模型还需要数据库迁移，第一版数据库列固定为 1024 维。
@@ -199,7 +198,7 @@ FITATLAS_PORT=8000
 POSTGRES_PASSWORD=替换为随机密码
 ```
 
-默认 Compose 对 uploads 和模型缓存使用 Docker named volumes，使卷继承镜像内
+默认 Compose 对 uploads 使用 Docker named volume，使卷继承镜像内
 `fitatlas` 用户的目录权限，避免 Linux bind mount 覆盖镜像内 `chown`。如果需要直接
 访问宿主机目录，请参照
 [Unraid API 镜像部署说明](../deploy/unraid-api/README.md)设置 UID/GID 与权限。
@@ -216,9 +215,10 @@ docker compose ps
 
 浏览器访问 `http://NAS局域网地址:8000`。数据库容器没有宿主机端口，不应从局域网直接访问。
 
-### 5.3 模型预热
+### 5.3 TEI 预热
 
-第一次提交检索或入库会下载模型并产生较长延迟。可以先上传一份很短的 TXT，等待任务成功，再进行批量导入。模型下载后保存在 `model-cache`，重建应用镜像不需要再次下载。
+模型下载、加载和预热由独立 TEI 容器负责。FitAtlas API 只调用 TEI 的 `/embed`，
+重建 API 镜像不会下载模型。批量导入前可先调用一次 TEI `/embed` 验证模型已就绪。
 
 ## 6. 反向代理与安全
 
@@ -236,7 +236,7 @@ docker compose ps
 |---|---|---|
 | `postgres` | 关键 | 每日数据库逻辑备份 + 定期目录快照 |
 | `uploads` | 关键 | 与数据库备份保持同一时间点 |
-| `model-cache` | 可重建 | 可不备份 |
+| TEI 模型缓存 | 可重建 | 由 TEI 容器独立管理，可不备份 |
 | `.env` | 机密 | 加密离线备份 |
 
 逻辑备份示例：
@@ -280,12 +280,13 @@ docker compose logs --tail=100 db
 
 - `PDF 中没有可提取文本`：这是扫描版 PDF，先在外部执行 OCR 再上传。
 - `Permission denied`：确认 uploads 目录允许容器用户写入。
-- 模型下载失败：检查 NAS DNS、代理和 Hugging Face 访问；也可在可联网机器预下载后复制缓存。
-- 内存不足：确保没有并行启动多个 app 实例，降低上传批量，并观察 Unraid 内存。
+- TEI 请求失败：检查 `FITATLAS_EMBEDDING_BASE_URL`、TEI `/health` 和 TEI 容器日志。
+- TEI 资源不足：降低 `FITATLAS_EMBEDDING_BATCH_SIZE`，并观察 TEI 容器的 CPU 和内存。
 
 ### 查询很慢
 
-第一次查询需要加载模型；后续仍慢时记录 CPU、内存和查询时延。不要立即更换数据库，先确认 HNSW 索引存在并降低候选数。CPU NAS 的批量入库应安排在低峰期。
+第一次查询可能等待 TEI 预热；后续仍慢时分别记录 TEI 请求与 PostgreSQL 查询时延。
+不要立即更换数据库，先确认 TEI 状态、HNSW 索引并适当降低候选数。
 
 ### 修改模型后向量报维度错误
 
