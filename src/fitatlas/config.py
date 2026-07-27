@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     context_limit: int = Field(default=8, ge=1, le=20)
     min_vector_similarity: float = Field(default=0.40, ge=-1, le=1)
     retrieval_trace: bool = False
+    ingestion_api_key: str | None = None
     max_upload_mb: int = Field(default=25, ge=1, le=200)
     background_worker: bool = True
     chunk_tokens: int = Field(default=400, ge=100, le=1200)

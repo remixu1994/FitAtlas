@@ -37,6 +37,8 @@ Text Embeddings Inference 服务。未配置 LLM 时聊天会返回最相关的�
 
 ## 最小 API 示例
 
+React 工作台使用下面的人工上传接口：
+
 ```bash
 curl -X POST http://localhost:8000/api/v1/documents \
   -F "file=@exercise-guide.md" \
@@ -44,6 +46,10 @@ curl -X POST http://localhost:8000/api/v1/documents \
   -F "platform=个人笔记" \
   -F "tags=硬拉,臀腿,技术"
 ```
+
+AI 整理程序上传 Markdown 时使用带 Bearer Key、幂等键和 JSON metadata 的
+`POST /api/v1/ingestions`，完整请求示例和更新语义参见
+[AI Markdown 入库 API](docs/AI_Ingestion_API.md)。
 
 取得 `job_id` 后查询处理状态：
 
@@ -65,9 +71,11 @@ curl -X POST http://localhost:8000/api/v1/search \
 - [环境搭建与 Unraid 部署](docs/Environment_Setup.md)
 - [系统运行流程](docs/Runtime_Workflow.md)
 - [PostgreSQL 数据库设计](docs/PostgreSQL_Design.md)
+- [AI Markdown 入库 API](docs/AI_Ingestion_API.md)
 - [检索调试指南](docs/Retrieval_Debugging.md)
 - [Embedding 设计](docs/Embedding_Design.md)
 - [技术开发文档](docs/Technical_Development.md)
+- [GitHub GHCR 镜像与 Unraid API 部署](deploy/unraid-api/README.md)
 - [Unraid 仅部署 PostgreSQL/pgvector](deploy/unraid-infra/README.md)
 
 ## 开发验证
@@ -92,4 +100,6 @@ uv run fitatlas-eval --api-url http://localhost:8000
 
 ## 安全与内容边界
 
-第一版没有用户认证，只能部署在可信局域网。它不抓取或绕过抖音、小红书等平台限制；导入者负责确认素材授权。健身问答不构成医疗诊断，持续疼痛、受伤或疾病问题应咨询合格专业人员。
+第一版没有工作台用户体系，只能部署在可信局域网；面向自动化程序的 AI Markdown
+入库接口单独使用 Bearer API Key。系统不抓取或绕过抖音、小红书等平台限制，导入者
+负责确认素材授权。健身问答不构成医疗诊断，持续疼痛、受伤或疾病问题应咨询合格专业人员。

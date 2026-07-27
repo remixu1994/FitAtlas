@@ -68,6 +68,7 @@ npm run build
 | `EMBEDDING_DIMENSIONS` | 1024 | Provider 响应必须匹配的维度 |
 | `EMBEDDING_BATCH_SIZE` | 8 | 本地编码或 TEI 请求的批大小，最大 32 |
 | `LLM_BASE_URL/MODEL/API_KEY` | 空 | OpenAI-compatible Chat API |
+| `INGESTION_API_KEY` | 空 | AI Markdown 入库接口的 Bearer Key；未配置时接口不可用 |
 | `VECTOR_CANDIDATES` | 20 | 向量候选数量 |
 | `KEYWORD_CANDIDATES` | 20 | 关键词候选数量 |
 | `CONTEXT_LIMIT` | 8 | 送入问答的片段数 |
@@ -79,13 +80,16 @@ npm run build
 
 ### ER 图（当前 Schema）
 
-下图对应 `public` Schema 与 Alembic 修订 `0001_initial`，以 `src/fitatlas/models.py` 为模型真源。图中的表名和字段名与 PostgreSQL 实际定义保持一致。
+下图对应 `public` Schema 与 Alembic 修订 `0002_ai_ingestion_api`，以
+`src/fitatlas/models.py` 为模型真源。图中的表名和字段名与 PostgreSQL 实际定义保持一致。
 
 ```mermaid
 erDiagram
     sources ||--o{ documents : "提供素材来源"
     documents ||--o{ chunks : "拆分为"
     documents ||--o{ ingestion_jobs : "产生入库任务"
+    documents |o--o{ ingestion_requests : "对应 AI 请求"
+    ingestion_jobs |o--o{ ingestion_requests : "由请求触发"
     documents ||--o{ document_terms : "关联分类词"
     taxonomy_terms ||--o{ document_terms : "被文档引用"
     conversations ||--o{ messages : "包含"
@@ -109,6 +113,11 @@ erDiagram
         varchar media_type
         text storage_path
         varchar sha256 UK
+        varchar external_system
+        varchar external_id
+        varchar content_format
+        jsonb producer
+        jsonb provenance
         text extracted_text
         document_status status
         jsonb tags
@@ -146,6 +155,17 @@ erDiagram
         timestamptz finished_at
     }
 
+    ingestion_requests {
+        uuid id PK
+        varchar idempotency_key UK
+        varchar request_hash
+        uuid document_id FK
+        uuid job_id FK
+        integer response_status
+        jsonb response_body
+        timestamptz created_at
+    }
+
     taxonomy_terms {
         uuid id PK
         varchar kind
@@ -181,6 +201,8 @@ erDiagram
 - 删除会话会级联删除其 `messages`；消息中的 `citations` 保存回答生成时的引用快照。
 - `document_terms` 使用 `(document_id, term_id)` 复合主键，将文档与分类词连接为多对多关系。
 - `documents.sha256` 具有唯一约束，用于阻止同一素材内容被重复导入。
+- `documents(external_system, external_id)` 唯一标识 AI 调用方的一份外部文档；
+  `ingestion_requests.idempotency_key` 唯一标识一次可安全重试的请求。
 - `chunks.embedding` 是 1024 维 pgvector 向量并建立 HNSW cosine 索引；`search_vector` 由 `search_text` 自动生成并建立 GIN 索引。
 
 ### 状态
@@ -276,6 +298,9 @@ RRF 使用排名，不直接混合 cosine distance 与 `ts_rank_cd`。调参必�
 注意：SSE 在客户端断开后，上游调用的取消与消息持久化仍可进一步加强。生产公网场景还需请求超时、速率限制和代理禁用缓冲。
 
 ## 7. API 契约
+
+面向 AI 自动整理程序的 Markdown 入库契约、metadata schema、幂等/更新语义、错误码
+和完整调用示例参见 [AI Markdown 入库 API](AI_Ingestion_API.md)。
 
 ### 上传文档
 

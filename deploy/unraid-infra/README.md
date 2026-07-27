@@ -1,6 +1,8 @@
 # FitAtlas Unraid 基础设施
 
-这套 Compose 只在 Unraid 上运行 PostgreSQL 17 + pgvector。FitAtlas API、BGE-M3 和开发工具仍运行在开发机，通过可信局域网连接数据库。
+这套 Compose 只在 Unraid 上运行 PostgreSQL 17 + pgvector。FitAtlas API 可以继续运行在
+开发机，也可以按 [Unraid API 镜像部署说明](../unraid-api/README.md) 从 GHCR 拉取并运行；
+BGE-M3 继续由独立 TEI 容器提供。
 
 ## 在 Unraid 手动创建
 

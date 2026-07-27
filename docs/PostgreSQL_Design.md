@@ -244,6 +244,11 @@ ON DELETE RESTRICT
 | `media_type` | varchar(100) | MIME 类型 |
 | `storage_path` | text | 原始文件相对路径 |
 | `sha256` | varchar(64) | 内容哈希，唯一 |
+| `external_system` | varchar(100) | AI 入库调用方系统名，可空 |
+| `external_id` | varchar(200) | 文档在调用方中的稳定 ID，可空 |
+| `content_format` | varchar(30) | 规范化内容格式，默认 `markdown` |
+| `producer` | JSONB | 整理程序名称、版本和模型 |
+| `provenance` | JSONB | AI 转换方式与复核备注 |
 | `extracted_text` | text | 完整提取正文 |
 | `status` | enum | 文档生命周期 |
 | `tags` | JSONB | 标签数组 |
@@ -262,6 +267,8 @@ language        = zh-CN
 filename        = 胸部训练.md
 storage_path    = document-001/胸部训练.md
 sha256          = 文件内容哈希
+external_system = fitatlas-ai-curator
+external_id     = xiaohongshu:note-123
 status          = published
 tags            = ["胸部训练", "卧推", "肩部安全"]
 embedding_model = BAAI/bge-m3
@@ -311,6 +318,7 @@ status = published
 source_id
 sha256（唯一）
 status
+(external_system, external_id)（唯一；人工上传的空值不受影响）
 ```
 
 ## 7. chunks：知识片段
@@ -518,7 +526,27 @@ status
 
 删除文档时，相关任务通过 `ON DELETE CASCADE` 删除。
 
-## 9. taxonomy_terms 与 document_terms
+## 9. ingestion_requests：AI 请求幂等记录
+
+`ingestion_requests` 保存 `POST /api/v1/ingestions` 已接受请求的稳定响应，用于处理客户端
+超时重试。它不是入库任务表：一个请求记录指向一次返回结果，一个 `ingestion_jobs`
+记录代表后台处理过程。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `id` | UUID | 请求 ID，同时返回为 `request_id` |
+| `idempotency_key` | varchar(200) | 调用方提供的幂等键，唯一 |
+| `request_hash` | varchar(64) | Markdown 原始字节和规范化 metadata 的联合摘要 |
+| `document_id` | UUID | 对应文档；文档删除后置空 |
+| `job_id` | UUID | 对应任务；任务删除后置空 |
+| `response_status` | integer | 首次请求的 HTTP 状态 |
+| `response_body` | JSONB | 首次响应体，用于原样重放 |
+| `created_at` | timestamptz | 首次接受时间 |
+
+相同 `Idempotency-Key` 和相同 `request_hash` 会重放已保存响应；相同键对应不同摘要会
+返回 `409`。完整语义参见 [AI Markdown 入库 API](AI_Ingestion_API.md)。
+
+## 10. taxonomy_terms 与 document_terms
 
 `taxonomy_terms` 用于结构化健身术语：
 
@@ -804,4 +832,3 @@ chunks
 | Worker 入库事务 | `src/fitatlas/services/ingestion.py` |
 | 向量、关键词和 RRF 查询 | `src/fitatlas/services/retrieval.py` |
 | 文本清洗与中文分词 | `src/fitatlas/services/text.py` |
-

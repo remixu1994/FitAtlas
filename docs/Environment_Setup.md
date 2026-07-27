@@ -1,8 +1,12 @@
 # FitAtlas 环境搭建与部署
 
-本文覆盖 Windows 11 开发机和 x86/16 GB 以上的 Unraid NAS。生产部署以 Docker Compose 为唯一标准路径。
+本文覆盖 Windows 11 开发机和 x86/16 GB 以上的 Unraid NAS。完整本地环境可使用
+Docker Compose；Unraid 也可以直接从 GHCR 拉取 GitHub Actions 构建的 API 镜像。
 
 如果只希望在 Unraid 运行数据库、在开发机运行 FitAtlas，请直接使用 [`deploy/unraid-infra`](../deploy/unraid-infra/README.md)。该模式无需在 Unraid Clone 项目，只需手动复制 Compose、`.env` 和初始化 SQL。
+
+如果希望把 FitAtlas API 也部署到 Unraid，而且不 Clone 项目，参见
+[GitHub GHCR 镜像与 Unraid API 部署](../deploy/unraid-api/README.md)。
 
 ## 1. 前置条件
 
@@ -50,6 +54,7 @@ Copy-Item .env.example .env
 ```dotenv
 POSTGRES_PASSWORD=一个足够长的随机密码
 FITATLAS_DATABASE_URL=postgresql+asyncpg://fitatlas:同一个密码@db:5432/fitatlas
+FITATLAS_INGESTION_API_KEY=一个单独生成的长随机密钥
 ```
 
 启动并查看状态：
